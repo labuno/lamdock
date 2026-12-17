@@ -12,6 +12,10 @@ jobs:
   check-and-test:
     name: Lint, Test and Build
     runs-on: macos-latest
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
 
     steps:
       - name: Checkout repository

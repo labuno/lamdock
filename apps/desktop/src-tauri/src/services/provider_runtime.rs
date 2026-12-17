@@ -198,21 +198,11 @@ pub fn resolve_auth_helper_executable() -> Result<PathBuf> {
         return Ok(installation.component("auth-helper")?.path.clone());
     }
     #[cfg(debug_assertions)]
-    {
-        let parent = current.parent().ok_or_else(helper_invalid)?;
-        for candidate in [
-            parent.join("lam-auth-helper"),
-            parent
-                .parent()
-                .map(|value| value.join("lam-auth-helper"))
-                .unwrap_or_default(),
-        ] {
-            if candidate.exists() {
-                return validate_helper_executable(&candidate);
-            }
-        }
-        Err(helper_invalid())
-    }
+    resolve_debug_sibling(
+        &current,
+        "lam-auth-helper",
+        "AUTH_HELPER_EXECUTABLE_INVALID",
+    )
 }
 
 pub fn materialize_codex_auth(
@@ -319,13 +309,26 @@ fn resolve_debug_sibling(current: &Path, name: &str, code: &'static str) -> Resu
     let parent = current
         .parent()
         .ok_or_else(|| AppError::new(code, "runtime executable parent is unavailable"))?;
-    for candidate in [
+    let mut candidates = vec![
         parent.join(name),
         parent
             .parent()
             .map(|value| value.join(name))
             .unwrap_or_default(),
-    ] {
+    ];
+    // Cargo's build-dir layout places test executables in
+    // <profile>/build/<package>/<unit>/out/, while binaries stay in <profile>.
+    if parent.file_name() == Some(OsStr::new("out")) {
+        if let Some(profile) = parent
+            .ancestors()
+            .nth(3)
+            .filter(|directory| directory.file_name() == Some(OsStr::new("build")))
+            .and_then(Path::parent)
+        {
+            candidates.push(profile.join(name));
+        }
+    }
+    for candidate in candidates {
         if candidate.exists() {
             return validate_runtime_executable(&candidate, code);
         }
@@ -414,4 +417,61 @@ fn root_invalid() -> AppError {
         "PROVIDER_HUB_ROOT_INVALID",
         "Provider Hub root is not a private owner-controlled directory",
     )
+}
+
+#[cfg(all(test, debug_assertions, unix))]
+mod tests {
+    use super::*;
+
+    fn helper(path: &Path, mode: u32) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn debug_runtime_resolves_app_legacy_tests_and_cargo_build_dir_layouts() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("target/aarch64-apple-darwin/debug");
+        for name in ["lam", "lam-auth-helper"] {
+            let binary = profile.join(name);
+            helper(&binary, 0o700);
+            for relative in [
+                "localagentmanager",
+                "deps/integration-test",
+                "build/localagentmanager-core/unit-hash/out/integration-test",
+            ] {
+                let current = profile.join(relative);
+                fs::create_dir_all(current.parent().unwrap()).unwrap();
+                assert_eq!(
+                    resolve_debug_sibling(&current, name, "TEST_RUNTIME_INVALID").unwrap(),
+                    fs::canonicalize(&binary).unwrap(),
+                    "{relative}: {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn debug_runtime_rejects_unsafe_candidates_and_unrelated_out_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("debug");
+        helper(&profile.join("lam-auth-helper"), 0o700);
+        let unrelated = profile.join("other/package/unit/out/test");
+        fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
+        assert!(
+            resolve_debug_sibling(&unrelated, "lam-auth-helper", "TEST_RUNTIME_INVALID").is_err()
+        );
+        let current = profile.join("build/package/unit/out/test");
+        let shadow = current.parent().unwrap().join("lam-auth-helper");
+        helper(&shadow, 0o722);
+        assert!(
+            resolve_debug_sibling(&current, "lam-auth-helper", "TEST_RUNTIME_INVALID").is_err()
+        );
+        fs::remove_file(&shadow).unwrap();
+        std::os::unix::fs::symlink(profile.join("lam-auth-helper"), &shadow).unwrap();
+        assert!(
+            resolve_debug_sibling(&current, "lam-auth-helper", "TEST_RUNTIME_INVALID").is_err()
+        );
+    }
 }
