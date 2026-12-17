@@ -148,10 +148,11 @@ LAM 坚持 **Local-First（本地优先）** 架构原则：
 
 ### 安装包（macOS Apple Silicon）
 
-发布工件见 [LamDock Releases](https://github.com/labuno/lamdock/releases)。推送 `main` 或手动运行
-Release 工作流，会在 Actions 运行记录中上传 Apple Silicon DMG 和 SHA-256 校验文件。
-推送与源码版本一致的 `v<version>` 标签还会创建 GitHub Release；`-rc2` 等预发布版本会自动
-标记为预发布。当前构建使用临时签名，尚未公证。
+发布工件见 [LamDock Releases](https://github.com/labuno/lamdock/releases)。推送指向 `main` 历史中
+某个提交的 `v<version>` 标签，才会构建 Apple Silicon DMG、上传 SHA-256 校验文件并创建
+GitHub Release。标签必须与源码版本一致；尚未合入 `main` 的提交会在打包前被拒绝。
+普通分支推送不会打包，也不提供手动触发。`-rc2` 等预发布版本会自动标记为预发布。
+当前构建使用临时签名，尚未公证。
 
 上方截图使用示例数据，可能展示较早的界面。
 

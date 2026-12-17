@@ -151,9 +151,11 @@ For full security specifications, see [Security and Data Safety](docs/03-securit
 ### Installers (macOS Apple Silicon)
 
 See [LamDock Releases](https://github.com/labuno/lamdock/releases) for published artifacts.
-Pushes to `main` and manual Release workflow runs upload an Apple Silicon DMG and SHA-256 checksum
-to the Actions run. Matching `v<version>` tags also publish a GitHub Release; prerelease versions
-such as `-rc2` are marked as prereleases. These builds use ad-hoc signing and are not notarized.
+Push a `v<version>` tag pointing to a commit in `main` to build an Apple Silicon DMG and SHA-256
+checksum and publish a GitHub Release. The tag must match the source version. Tags outside the
+`main` history are rejected before building; ordinary branch pushes do not package a release.
+Prerelease versions such as `-rc2` are marked as prereleases. These builds use ad-hoc signing
+and are not notarized.
 
 The screenshots above use sample data and may show an earlier interface.
 

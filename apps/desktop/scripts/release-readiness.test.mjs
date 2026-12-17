@@ -119,10 +119,65 @@ test('CI and Release use shared checks; only matching tags can publish', async (
   assert.doesNotMatch(release, /make dmg VERSION=/);
   assert.match(release, /verify-release-version\.mjs/);
   assert.match(release, /if: startsWith\(github.ref, 'refs\/tags\/v'\)/);
-  assert.match(release, /branches:\s*\n\s*- main/);
+  assert.match(release, /tags:\s*\n\s*- 'v\*'/);
+  assert.doesNotMatch(release, /branches:|workflow_dispatch:/);
+  assert.match(release, /needs: verify-release-source/);
   assert.match(release, /runs-on: macos-15\b/);
   assert.doesNotMatch(release, /macos-14/);
   assert.match(release, /prerelease: \$\{\{ needs\.build-dmg\.outputs\.prerelease == 'true' \}\}/);
+});
+
+test('release source gate accepts main history and rejects an unmerged feature tag', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lam-release-source-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const origin = path.join(root, 'origin');
+  const checkout = path.join(root, 'checkout');
+  await mkdir(origin);
+  function git(cwd, ...args) {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  }
+  git(origin, 'init', '-b', 'main');
+  git(origin, 'config', 'user.name', 'Release Test');
+  git(origin, 'config', 'user.email', 'release@example.test');
+  git(origin, 'commit', '--allow-empty', '-m', 'base');
+  const base = git(origin, 'rev-parse', 'HEAD');
+  git(origin, 'tag', '-a', 'v0.4.4', '-m', 'release');
+  git(origin, 'checkout', '-b', 'feature');
+  git(origin, 'commit', '--allow-empty', '-m', 'unmerged feature');
+  const feature = git(origin, 'rev-parse', 'HEAD');
+  git(origin, 'checkout', 'main');
+  git(origin, 'commit', '--allow-empty', '-m', 'advance main');
+  const main = git(origin, 'rev-parse', 'HEAD');
+  git(root, 'clone', '--no-hardlinks', origin, checkout);
+
+  const release = await readFile(
+    new URL('../../../.github/workflows/release.yml', import.meta.url),
+    'utf8',
+  );
+  const block = release.match(
+    /- name: Verify tag commit belongs to main\n\s+run: \|\n((?: {10}[^\n]*\n)+)/,
+  )?.[1];
+  assert.ok(block, 'source gate shell script is present');
+  const script = block
+    .split('\n')
+    .map((line) => line.slice(10))
+    .join('\n');
+  function check(ref) {
+    git(checkout, 'checkout', '--detach', ref);
+    return spawnSync('bash', ['-e', '-c', script], { cwd: checkout, encoding: 'utf8' });
+  }
+  for (const ref of [base, main, 'v0.4.4']) {
+    const result = check(ref);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const rejected = check(feature);
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stdout, /release tag must point to a commit in main/);
+  git(origin, 'merge', '--no-ff', 'feature', '-m', 'merge feature');
+  const merged = check(feature);
+  assert.equal(merged.status, 0, merged.stderr);
 });
 
 for (const [version, prerelease] of [
