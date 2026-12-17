@@ -28,6 +28,9 @@ import type {
   ResumeCommandRequest,
   TerminalTarget,
   UsageQuotaSnapshot,
+  AntigravityAccount,
+  AntigravityAccountOverview,
+  AntigravityAccountSwitchResult,
   AntigravityQuotaResponse,
   TokenExpirationStatus,
   AddPatAccountRequest,
@@ -405,6 +408,28 @@ export async function getAntigravityQuota(): Promise<AntigravityQuotaResponse> {
     return { ok: false, models: [], error: 'Not in Tauri environment' };
   }
   return invoke<AntigravityQuotaResponse>('get_antigravity_quota');
+}
+
+export async function rememberCurrentAntigravityAccount(): Promise<AntigravityAccount> {
+  return invoke<AntigravityAccount>('remember_current_antigravity_account');
+}
+
+export async function authorizeAntigravityAccount(requestId: string): Promise<AntigravityAccount> {
+  return invoke<AntigravityAccount>('authorize_antigravity_account', { requestId });
+}
+
+export async function cancelAntigravityAuthorization(requestId: string): Promise<void> {
+  return invoke<void>('cancel_antigravity_authorization', { requestId });
+}
+
+export async function getAntigravityAccountOverview(): Promise<AntigravityAccountOverview> {
+  return invoke<AntigravityAccountOverview>('get_antigravity_account_overview');
+}
+
+export async function switchAntigravityAccount(
+  accountId: string,
+): Promise<AntigravityAccountSwitchResult> {
+  return invoke<AntigravityAccountSwitchResult>('switch_antigravity_account', { accountId });
 }
 
 export async function checkProfileTokenExpiration(

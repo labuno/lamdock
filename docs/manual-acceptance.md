@@ -34,8 +34,8 @@ ChatGPT 重启时使用可处置的测试帐号/会话，并先保存正在进�
 | APP-001 External API 接管 App | 概览和托盘显示 App 当前目标；External API 帐号 Use in App 确认后 App 可对话；切回 ChatGPT 帐号时先确认，之后 App 可对话且原 OpenAI 对话恢复可写；External API 帐号在 Profile 模式 CLI 中全程可用 | 待验证 |
 | APP-001 手工 provider | `config.toml` 手工设置 `model_provider` 时 Switch 置灰并说明原因，LamDock 不改写该文件 | 待验证 |
 | Antigravity 设置与布局 | 在默认 1280×820、最小 1100×700 和明暗主题下，Settings 端口输入/引导命令不裁切；保存、离开返回和清空符合配置 | 待验证 |
-| Antigravity 实时刷新 | 启动真实 Antigravity，按 Settings 引导取得监听端口；主窗口和托盘均显示实时数据；有效但错误的端口明确离线、不自动改配置；恢复正确端口后刷新恢复 | 待验证 |
-| Antigravity 未配置与后台 | 清空配置后不查询 quota；关闭或隐藏主窗口后，已配置的托盘仍可刷新；不产生重复请求或过期结果覆盖 | 待验证 |
+| Antigravity 实时刷新 | 启动真实 Antigravity，默认自动发现监听端口；主窗口和托盘均显示实时数据；手动指定有效但错误的端口时明确离线、不自动改配置；恢复正确端口后刷新恢复 | 待验证 |
+| Antigravity 自动发现与后台 | 清空手动端口后恢复自动发现；关闭或隐藏主窗口后，托盘仍可刷新；不产生重复请求或过期结果覆盖 | 待验证 |
 
 ## 发布条件
 

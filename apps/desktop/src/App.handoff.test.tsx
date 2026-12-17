@@ -87,6 +87,11 @@ vi.mock('./lib/api', () => ({
   getCodexLaunchPermissionPreset: vi.fn(() => Promise.resolve('askForApproval')),
   setCodexLaunchPermissionPreset: vi.fn(),
   getAntigravityQuota: vi.fn(() => Promise.resolve({ ok: true, models: [] })),
+  rememberCurrentAntigravityAccount: vi.fn(),
+  authorizeAntigravityAccount: vi.fn(),
+  cancelAntigravityAuthorization: vi.fn(),
+  switchAntigravityAccount: vi.fn(),
+  getAntigravityAccountOverview: vi.fn(async () => ({ accounts: [], currentEmail: null })),
 }));
 
 function deferred<T>() {
@@ -827,12 +832,154 @@ describe('App handoff modal', () => {
     );
   });
 
-  it('offers the two English account types before showing a creation form', async () => {
+  it('shows Antigravity accounts from local data before quota returns', async () => {
+    vi.mocked(api.getAntigravityQuota).mockReturnValueOnce(new Promise(() => {}));
+    vi.mocked(api.getAntigravityAccountOverview).mockResolvedValueOnce({
+      accounts: [{ id: 'agy-a', email: 'a@example.test' }],
+      currentEmail: 'A@example.test',
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Antigravity 1' }));
+    expect(screen.getByText('A@example.test')).toBeTruthy();
+    expect(screen.getByText('1 saved')).toBeTruthy();
+    expect(screen.getByText('Loading Antigravity status...')).toBeTruthy();
+  });
+
+  it('switches between saved Antigravity accounts without carrying over the old quota', async () => {
+    const a = { id: 'agy-a', email: 'a@example.test' };
+    const b = { id: 'agy-b', email: 'b@example.test' };
+    const start = deferred<{ account: typeof b; status: 'restartRequested' }>();
+    const overview = deferred<{ accounts: (typeof a)[]; currentEmail: string }>();
+    vi.mocked(api.getAntigravityAccountOverview)
+      .mockResolvedValueOnce({ accounts: [a, b], currentEmail: a.email })
+      .mockReturnValueOnce(overview.promise);
+    vi.mocked(api.getAntigravityQuota)
+      .mockResolvedValueOnce({ ok: true, models: [{ label: 'Old quota', remainingFraction: 0.87 }] })
+      .mockResolvedValueOnce({ ok: true, models: [{ label: 'New quota', remainingFraction: 0.64 }] });
+    vi.mocked(api.switchAntigravityAccount).mockReturnValueOnce(start.promise);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Antigravity 2' }));
+    expect(screen.getByRole('article', { name: a.email })).toBeTruthy();
+    const target = screen.getByRole('article', { name: b.email });
+    const switchButton = within(target).getByRole('button', { name: 'Switch and restart' });
+    await screen.findByText('87%');
+    expect(within(screen.getByRole('article', { name: a.email })).getByText('87%')).toBeTruthy();
+    expect(within(target).getByText('Switch to this account to view its quota.')).toBeTruthy();
+    fireEvent.click(switchButton);
+    fireEvent.click(switchButton);
+    expect(api.switchAntigravityAccount).toHaveBeenCalledExactlyOnceWith(b.id);
+    expect(screen.queryByText('87%')).toBeNull();
+    await act(async () => start.resolve({ account: b, status: 'restartRequested' }));
+    expect(screen.getByText('Restart requested for b@example.test. Verify the account in Agents.')).toBeTruthy();
+    expect(screen.queryByText('64%')).toBeNull();
+    await act(async () => overview.resolve({ accounts: [a, b], currentEmail: b.email }));
+    expect(await within(screen.getByRole('article', { name: b.email })).findByText('64%')).toBeTruthy();
+  });
+
+  it('shows a failed Antigravity switch and allows a retry', async () => {
+    const a = { id: 'agy-a', email: 'a@example.test' };
+    const b = { id: 'agy-b', email: 'b@example.test' };
+    vi.mocked(api.getAntigravityAccountOverview).mockResolvedValue({
+      accounts: [a, b],
+      currentEmail: a.email,
+    });
+    vi.mocked(api.switchAntigravityAccount).mockRejectedValueOnce({ message: 'Could not close Agents.' });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Antigravity 2' }));
+    const target = screen.getByRole('article', { name: b.email });
+    const button = within(target).getByRole('button', { name: 'Switch and restart' });
+    fireEvent.click(button);
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not close Agents.');
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('authorizes and saves an Antigravity account through the global Add Account modal', async () => {
+    const b = { id: 'agy-b', email: 'b@example.test' };
+    const first = deferred<{ id: string; email: string }>();
+    vi.mocked(api.getAntigravityAccountOverview)
+      .mockResolvedValueOnce({ accounts: [], currentEmail: 'a@example.test' })
+      .mockResolvedValueOnce({ accounts: [b], currentEmail: 'a@example.test' });
+    vi.mocked(api.getAntigravityQuota).mockResolvedValueOnce({
+      ok: true, models: [{ label: 'Live quota', remainingFraction: 0.87 }],
+    });
+    vi.mocked(api.authorizeAntigravityAccount).mockReturnValueOnce(first.promise);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Antigravity 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity Account' }));
+    expect(api.authorizeAntigravityAccount).not.toHaveBeenCalled();
+
+    const save = screen.getByRole('button', { name: 'Sign in with Google' });
+    fireEvent.click(save);
+    fireEvent.click(save);
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    expect(api.authorizeAntigravityAccount).toHaveBeenCalledTimes(1);
+    await act(async () => first.resolve(b));
+    expect(await screen.findByText('Saved b@example.test.')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Add Account' })).toBeNull();
+    const current = screen.getByRole('article', { name: 'a@example.test' });
+    const added = screen.getByRole('article', { name: b.email });
+    expect(current.parentElement).toBe(added.parentElement);
+    expect(added.parentElement?.classList.contains('accountCardGrid')).toBe(true);
+    expect(within(current).getByText('87%')).toBeTruthy();
+    expect(within(added).queryByText('87%')).toBeNull();
+    expect(screen.queryByRole('article', { name: 'Antigravity account' })).toBeNull();
+    expect(api.rememberCurrentAntigravityAccount).not.toHaveBeenCalled();
+    expect(api.addPatAccount).not.toHaveBeenCalled();
+    expect(api.addSessionProfileAccount).not.toHaveBeenCalled();
+  });
+
+  it('cancels the same pending authorization when the Add Account dialog closes', async () => {
+    const pending = deferred<{ id: string; email: string }>();
+    vi.mocked(api.authorizeAntigravityAccount).mockReturnValueOnce(pending.promise);
+    vi.mocked(api.cancelAntigravityAuthorization).mockResolvedValueOnce(undefined);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity Account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
+    expect(screen.getByRole('status').textContent).toContain('browser');
+    const [requestId] = vi.mocked(api.authorizeAntigravityAccount).mock.calls[0];
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(api.cancelAntigravityAuthorization).toHaveBeenCalledExactlyOnceWith(requestId);
+    await act(async () => pending.resolve({ id: 'late', email: 'late@example.test' }));
+    expect(screen.queryByText('Saved late@example.test.')).toBeNull();
+  });
+
+  it('lets the user retry Antigravity account capture after sign-in is required', async () => {
+    vi.mocked(api.rememberCurrentAntigravityAccount)
+      .mockRejectedValueOnce({ message: 'Sign in to Antigravity and try again.' })
+      .mockResolvedValueOnce({ id: 'agy-a', email: 'a@example.test' });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity Account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save current account' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Sign in to Antigravity and try again.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save current account' }));
+    expect(await screen.findByText('Saved a@example.test.')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('offers account types before showing a creation form', async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Add Account' }));
     expect(screen.getByRole('heading', { name: 'Add Account' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Codex Account' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'External API' })).toBeTruthy();
+    const closeBtn = screen.getByRole('button', { name: 'Close' });
+    expect(closeBtn.textContent?.trim()).toBe('');
+    expect(closeBtn.querySelector('svg')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    const choiceButtons = Array.from(document.querySelectorAll('.accountTypeChoices > button'));
+    expect(choiceButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
+      'Codex Account',
+      'Antigravity Account',
+      'External API',
+    ]);
+    for (const btn of choiceButtons) {
+      expect(btn.querySelector('.accountTypeIconBadge svg')).toBeTruthy();
+      expect(btn.querySelector('.accountTypeChevron')).toBeTruthy();
+    }
     expect(screen.queryByLabelText(/account name/i)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'External API' }));
     expect(screen.getByRole('button', { name: 'Review API Account' })).toBeTruthy();
@@ -844,6 +991,49 @@ describe('App handoff modal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Account' }));
     expect(screen.getByRole('button', { name: 'Codex Account' })).toBeTruthy();
     expect(screen.queryByLabelText(/account name/i)).toBeNull();
+  });
+
+  it('uses unified header, two method cards, and full-bleed footer for the Antigravity step', async () => {
+    const pending = deferred<{ id: string; email: string }>();
+    vi.mocked(api.authorizeAntigravityAccount).mockReturnValueOnce(pending.promise);
+    vi.mocked(api.cancelAntigravityAuthorization).mockResolvedValueOnce(undefined);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity Account' }));
+
+    const modal = document.querySelector('section.modal')!;
+    const head = modal.querySelector('.modalHead')!;
+    const body = modal.querySelector('.modalBody')!;
+    const foot = modal.querySelector('.modalFoot')!;
+
+    expect(
+      within(head as HTMLElement).getByRole('heading', { name: 'Add Antigravity Account' }),
+    ).toBeTruthy();
+    expect(
+      within(head as HTMLElement).getByRole('button', { name: 'Choose account type' }),
+    ).toBeTruthy();
+    expect(modal.querySelector('.accountTypeBranchBar')).toBeNull();
+
+    const cards = Array.from(body.querySelectorAll('.antigravityMethodCard'));
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain('Recommended');
+    expect(cards[0].textContent).toContain('Sign in with Google');
+    expect(cards[1].textContent).toContain('Save current account');
+    expect(cards[1].textContent).toContain('currently signed in');
+
+    expect(foot.parentElement).toBe(modal);
+    expect(body.contains(foot)).toBe(false);
+    expect(within(foot as HTMLElement).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
+    const [requestId] = vi.mocked(api.authorizeAntigravityAccount).mock.calls[0];
+    fireEvent.click(
+      within(head as HTMLElement).getByRole('button', { name: 'Choose account type' }),
+    );
+    expect(api.cancelAntigravityAuthorization).toHaveBeenCalledExactlyOnceWith(requestId);
+    expect(screen.getByRole('heading', { name: 'Add Account' })).toBeTruthy();
+    await act(async () => pending.resolve({ id: 'late', email: 'late@example.test' }));
+    expect(screen.queryByText('Saved late@example.test.')).toBeNull();
   });
 
   it('uses auth.json copy switching for every account in PAT mode', async () => {

@@ -227,7 +227,7 @@ fn artifacts_are_immutable_sanitized_and_manifest_owned() {
             "/Users/",
             "/home/",
             "C:\\Users\\",
-            "zhanhd",
+            "personal-username",
         ] {
             assert!(
                 !body.contains(forbidden),

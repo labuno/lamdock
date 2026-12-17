@@ -1,8 +1,11 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { listen, type EventCallback } from '@tauri-apps/api/event';
 import * as api from '../lib/api';
 import type { AntigravityQuotaResponse } from '../lib/types';
 import { useAntigravityQuota } from './use-antigravity-quota';
+
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 
 vi.mock('../lib/api', () => ({
   inTauri: vi.fn(() => true),
@@ -13,8 +16,10 @@ const online: AntigravityQuotaResponse = { ok: true, models: [] };
 const offline: AntigravityQuotaResponse = { ok: false, models: [], error: 'offline' };
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.useFakeTimers();
   vi.clearAllMocks();
+  vi.mocked(listen).mockResolvedValue(vi.fn());
   vi.mocked(api.inTauri).mockReturnValue(true);
   vi.mocked(api.getAntigravityPort).mockResolvedValue(null);
   vi.mocked(api.getAntigravityQuota).mockResolvedValue(online);
@@ -161,4 +166,72 @@ it('receives the completed native result after a configuration change during ref
   });
   expect(result.current.quota).toEqual(online);
   expect(result.current.refreshing).toBe(false);
+});
+
+
+it('shows the last successful snapshot immediately while a new window refreshes', async () => {
+  const snapshot = { ok: true, models: [{ label: 'Gemini', remainingFraction: 0.8 }] };
+  vi.mocked(api.getAntigravityQuota).mockResolvedValueOnce(snapshot);
+  const first = renderHook(() => useAntigravityQuota(null));
+  await flush();
+  first.unmount();
+
+  let complete!: (response: AntigravityQuotaResponse) => void;
+  vi.mocked(api.getAntigravityQuota).mockReturnValueOnce(
+    new Promise((resolve) => {
+      complete = resolve;
+    }),
+  );
+  const next = renderHook(() => useAntigravityQuota(null));
+  expect(next.result.current.quota).toMatchObject({ ...snapshot, cachedAt: expect.any(Number) });
+  expect(next.result.current.refreshing).toBe(true);
+  await act(async () => {
+    complete(online);
+  });
+  expect(next.result.current.quota).toEqual(online);
+  expect(next.result.current.refreshing).toBe(false);
+});
+
+it('does not use the last snapshot when the configured port changes', async () => {
+  const snapshot = { ok: true, models: [{ label: 'Gemini', remainingFraction: 0.8 }] };
+  vi.mocked(api.getAntigravityQuota).mockResolvedValueOnce(snapshot);
+  const first = renderHook(() => useAntigravityQuota(5001));
+  await flush();
+  first.unmount();
+
+  vi.mocked(api.getAntigravityQuota).mockReturnValueOnce(new Promise(() => {}));
+  const next = renderHook(() => useAntigravityQuota(5002));
+  expect(next.result.current.quota).toBeNull();
+});
+
+it('leaves the startup loading state if the native request rejects', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.mocked(api.getAntigravityQuota).mockRejectedValueOnce(new Error('unavailable'));
+  const { result } = renderHook(() => useAntigravityQuota());
+  await flush();
+  expect(result.current.quota).toMatchObject({ ok: false, error: 'unavailable' });
+  expect(result.current.refreshing).toBe(false);
+});
+
+
+it('discards a pre-switch response and reloads after a shared account switch', async () => {
+  let event!: EventCallback<boolean>;
+  vi.mocked(listen).mockImplementation(async (_, handler) => {
+    event = handler as EventCallback<boolean>;
+    return () => {};
+  });
+  let old!: (value: AntigravityQuotaResponse) => void;
+  vi.mocked(api.getAntigravityQuota)
+    .mockReturnValueOnce(new Promise((resolve) => { old = resolve; }))
+    .mockResolvedValueOnce(offline);
+  const { result } = renderHook(() => useAntigravityQuota(null));
+  await flush();
+  await act(async () => event({ event: 'antigravity-account-switch', id: 1, payload: true }));
+  await act(async () => old(online));
+  expect(result.current.quota).toBeNull();
+  await tick();
+  expect(api.getAntigravityQuota).toHaveBeenCalledTimes(1);
+  await act(async () => event({ event: 'antigravity-account-switch', id: 2, payload: false }));
+  expect(result.current.quota).toEqual(offline);
+  expect(api.getAntigravityQuota).toHaveBeenCalledTimes(2);
 });

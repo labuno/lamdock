@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { NavIcon } from './icons';
+import { IconClose, NavIcon } from './icons';
 import type { Route } from '../routes/types';
 import { routes } from '../routes/types';
 import { UIButton } from './ui-button';
@@ -32,24 +32,46 @@ export function Modal({
   children,
   wide = false,
   footer,
+  footerClassName = '',
+  headerLeading,
+  closeIcon = false,
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
   wide?: boolean;
   footer?: ReactNode;
+  footerClassName?: string;
+  headerLeading?: ReactNode;
+  closeIcon?: boolean;
 }) {
   return (
     <div className="overlay">
       <section className={`modal ${wide ? 'modalWide' : ''}`}>
         <div className="modalHead">
-          <h2>{title}</h2>
-          <UIButton type="button" variant="ghost" onClick={close}>
-            Close
-          </UIButton>
+          <div className="modalHeadLeft">
+            {headerLeading}
+            <h2>{title}</h2>
+          </div>
+          {closeIcon ? (
+            <UIButton
+              type="button"
+              variant="ghost"
+              className="modalIconBtn"
+              aria-label="Close"
+              title="Close"
+              onClick={close}
+            >
+              <IconClose size={16} />
+            </UIButton>
+          ) : (
+            <UIButton type="button" variant="ghost" onClick={close}>
+              Close
+            </UIButton>
+          )}
         </div>
         <div className="modalBody">{children}</div>
-        {footer ? <div className="modalFoot">{footer}</div> : null}
+        {footer ? <div className={`modalFoot ${footerClassName}`.trim()}>{footer}</div> : null}
       </section>
     </div>
   );

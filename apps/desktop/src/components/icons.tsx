@@ -151,6 +151,52 @@ export function IconClose(props: IconProps) {
     </Svg>
   );
 }
+export function IconArrowLeft(props: IconProps) {
+  return (
+    <Svg {...props} strokeWidth={2}>
+      <path d="M19 12H5" />
+      <path d="m12 19-7-7 7-7" />
+    </Svg>
+  );
+}
+export function IconChevronRight(props: IconProps) {
+  return (
+    <Svg {...props} strokeWidth={2}>
+      <path d="m9 18 6-6-6-6" />
+    </Svg>
+  );
+}
+export function IconOrbit(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="2.75" />
+      <path d="M19.2 6.8c2 2 1.1 6.1-2 9.2s-7.2 4-9.2 2-1.1-6.1 2-9.2 7.2-4 9.2-2Z" />
+      <path d="M5.5 4.5v3M4 6h3" strokeWidth={1.6} />
+    </Svg>
+  );
+}
+export function IconGoogle({ size = 18, ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden {...props}>
+      <path
+        d="M21.8 12.23c0-.68-.06-1.36-.18-2.02H12v3.83h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.46Z"
+        fill="#4285F4"
+      />
+      <path
+        d="M12 22c2.76 0 5.08-.91 6.77-2.47l-3.3-2.56c-.92.62-2.09.98-3.47.98-2.67 0-4.93-1.8-5.74-4.22H2.85v2.64A10 10 0 0 0 12 22Z"
+        fill="#34A853"
+      />
+      <path
+        d="M6.26 13.73A5.98 5.98 0 0 1 5.95 12c0-.6.11-1.18.31-1.73V7.63H2.85A10 10 0 0 0 2 12c0 1.61.39 3.14 1.07 4.37l3.19-2.64Z"
+        fill="#FBBC05"
+      />
+      <path
+        d="M12 6.05c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.07 3 14.76 2 12 2a10 10 0 0 0-9.15 5.63l3.41 2.64C7.07 7.85 9.33 6.05 12 6.05Z"
+        fill="#EA4335"
+      />
+    </svg>
+  );
+}
 export function IconSun(props: IconProps) {
   return (
     <Svg {...props}>

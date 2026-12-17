@@ -98,8 +98,6 @@ PAT 模式下切换 Codex App 的方式：
 * **不可切换的情况**：按钮会置灰，鼠标悬停可看到原因：`main` profile、未登录的账号、API Key 形式的 Codex 账号（请通过 Profile wrapper 使用），或 `config.toml` 中手工设置了 provider。
 * PAT 模式使用期间，不要对默认的 `~/.codex` 执行 `codex login`，请通过 LAM 登录，让每个账号保留自己的目录。
 
-![Profile/PAT 显示模式与 Handoff 终端设置](docs/assets/lam-settings.png)
-
 ---
 
 ### 3. Session 账号快速导入（类似 sub2api）
@@ -109,8 +107,6 @@ PAT 模式下切换 Codex App 的方式：
 * **支持粘贴 Session JSON**：直接复制粘贴外部导出的 ChatGPT Session JSON（包含 `accessToken`、`idToken` 等字段）或 `auth.json`。
 * **自动生成 Profile / PAT**：系统自动解析 Token 有效期、Plan 类型（Plus / Team / Enterprise 等），一键转换并初始化为可独立运行的 Codex Profile。
 * **支持 CPA 导出 (CPA Export)**：支持将已有账号导出为标准的 CPA 认证文件，便于在多台设备间快速分发与备份。
-
-![将可信的 ChatGPT Session JSON 导入独立 Codex Profile](docs/assets/lam-import-session.png)
 
 ---
 
@@ -152,8 +148,12 @@ LAM 坚持 **Local-First（本地优先）** 架构原则：
 
 ### 安装包（macOS Apple Silicon）
 
-发布工件见 [LamDock Releases](https://github.com/labuno/lamdock/releases)。本地构建的 0.4.4
-安装包尚未完成真实帐号 GUI 验收和正式签名、公证，不代表已发布版本。
+发布工件见 [LamDock Releases](https://github.com/labuno/lamdock/releases)。推送 `main` 或手动运行
+Release 工作流，会在 Actions 运行记录中上传 Apple Silicon DMG 和 SHA-256 校验文件。
+推送与源码版本一致的 `v<version>` 标签还会创建 GitHub Release；`-rc2` 等预发布版本会自动
+标记为预发布。当前构建使用临时签名，尚未公证。
+
+上方截图使用示例数据，可能展示较早的界面。
 
 * 打开实际发布的 DMG，将 `LamDock.app` 拖入 `Applications`。
 * 系统要求：macOS 12+，需预先安装官方 Codex CLI。

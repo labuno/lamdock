@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto';
-import { chmod, copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import process from 'node:process';
@@ -247,49 +257,58 @@ async function verifyBundledApp(app) {
   }
 }
 
-async function dmg() {
-  const metadata = await readReleaseMetadata(desktopRoot, hostTriple());
-  const release = path.join(tauriRoot, 'target/release/bundle');
-  const app = path.join(release, 'macos/LamDock.app');
-  await verifyBundledApp(app);
-  const staging = path.join(release, 'gateway-dmg-staging');
-  const output = path.join(release, 'dmg', metadata.dmgName);
-  run('/bin/rm', ['-rf', staging]);
-  await mkdir(staging, { recursive: true, mode: 0o700 });
+async function createDmg(app, staging, image) {
+  await mkdir(staging, { mode: 0o700 });
   run('/bin/cp', ['-R', app, path.join(staging, 'LamDock.app')]);
   run('/bin/ln', ['-s', '/Applications', path.join(staging, 'Applications')]);
-  await mkdir(path.dirname(output), { recursive: true });
+  // Use HFS+ so mounting the installer does not depend on APFS container attachment.
   run('/usr/bin/hdiutil', [
     'create',
     '-volname',
     'LamDock',
     '-srcfolder',
     staging,
-    '-ov',
+    '-fs',
+    'HFS+',
     '-format',
     'UDZO',
-    output,
+    image,
   ]);
-  run('/bin/rm', ['-rf', staging]);
-  const checksum = await sha256(output);
-  await writeFile(`${output}.sha256`, `${checksum}  ${path.basename(output)}\n`, {
-    mode: 0o600,
-  });
+}
 
-  const mount = path.join(release, `gateway-dmg-mount-${process.pid}`);
-  await rm(mount, { recursive: true, force: true });
-  await mkdir(mount, { recursive: true, mode: 0o700 });
+async function dmg() {
+  const { dmgName } = await readReleaseMetadata(desktopRoot, hostTriple());
+  const release = path.join(tauriRoot, 'target/release/bundle');
+  const app = path.join(release, 'macos/LamDock.app');
+  await verifyBundledApp(app);
+  const destination = path.join(release, 'dmg');
+  await mkdir(destination, { recursive: true });
+  const work = await mkdtemp(path.join(destination, '.lamdock-'));
+  const image = path.join(work, dmgName);
+  const mount = path.join(work, 'mount');
   let attached = false;
   try {
-    run('/usr/bin/hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, output]);
+    await createDmg(app, path.join(work, 'staging'), image);
+    const checksum = await sha256(image);
+    run('/usr/bin/hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, image]);
     attached = true;
-    await verifyBundledApp(path.join(mount, 'LamDock.app'));
-    if ((await sha256(output)) !== checksum) {
-      throw new Error('DMG checksum changed during verification');
+    try {
+      await verifyBundledApp(path.join(mount, 'LamDock.app'));
+      if ((await sha256(image)) !== checksum) {
+        throw new Error('DMG checksum changed during verification');
+      }
+    } finally {
+      run('/usr/bin/hdiutil', ['detach', mount]);
+      attached = false;
     }
+
+    const output = path.join(destination, dmgName);
+    await writeFile(`${image}.sha256`, `${checksum}  ${dmgName}\n`, { mode: 0o600 });
+    await rename(image, output);
+    await rename(`${image}.sha256`, `${output}.sha256`);
+    console.log(`Verified DMG: ${output}`);
   } finally {
-    if (attached) run('/usr/bin/hdiutil', ['detach', mount]);
-    await rm(mount, { recursive: true, force: true });
+    if (!attached) await rm(work, { recursive: true, force: true });
   }
 }
 

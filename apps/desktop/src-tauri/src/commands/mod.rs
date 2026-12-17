@@ -38,7 +38,8 @@ use localagentmanager_core::{
     TerminalTarget, TokenExpirationStatus, UploadedCredentials, UsageQuotaSnapshot,
 };
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use tauri::Emitter;
 
 static PROVIDER_API_V2_STATE: OnceLock<Mutex<localagentmanager_core::ProviderApiV2State>> =
     OnceLock::new();
@@ -906,6 +907,91 @@ pub async fn get_antigravity_quota(
 ) -> Result<localagentmanager_core::AntigravityQuotaResponse, AppError> {
     let home = home_root()?;
     run_blocking(move || localagentmanager_core::get_live_antigravity_quota(&home)).await
+}
+
+#[tauri::command]
+pub async fn list_antigravity_accounts(
+) -> Result<Vec<localagentmanager_core::AntigravityAccount>, AppError> {
+    run_blocking(|| localagentmanager_core::list_antigravity_accounts(&home_root()?)).await
+}
+
+#[tauri::command]
+pub async fn get_antigravity_account_overview(
+) -> Result<localagentmanager_core::AntigravityAccountOverview, AppError> {
+    run_blocking(|| localagentmanager_core::get_antigravity_account_overview(&home_root()?)).await
+}
+
+#[tauri::command]
+pub async fn remember_current_antigravity_account(
+) -> Result<localagentmanager_core::AntigravityAccount, AppError> {
+    run_blocking(|| localagentmanager_core::remember_current_antigravity_account(&home_root()?))
+        .await
+}
+
+type AntigravityAuthorization = (String, Arc<Mutex<bool>>);
+static ANTIGRAVITY_AUTHORIZATION: Mutex<Option<AntigravityAuthorization>> = Mutex::new(None);
+
+#[tauri::command]
+pub async fn authorize_antigravity_account(
+    request_id: String,
+) -> Result<localagentmanager_core::AntigravityAccount, AppError> {
+    let cancelled = Arc::new(Mutex::new(false));
+    {
+        let mut active = ANTIGRAVITY_AUTHORIZATION.lock().unwrap();
+        if active.is_some() {
+            return Err(AppError::new(
+                "ANTIGRAVITY_AUTHORIZATION_BUSY",
+                "An Antigravity sign-in is already in progress.",
+            ));
+        }
+        *active = Some((request_id, cancelled.clone()));
+    }
+    let result = run_blocking(move || {
+        localagentmanager_core::authorize_antigravity_account(&home_root()?, &cancelled)
+    })
+    .await;
+    *ANTIGRAVITY_AUTHORIZATION.lock().unwrap() = None;
+    result
+}
+
+#[tauri::command]
+pub async fn cancel_antigravity_authorization(request_id: String) -> Result<(), AppError> {
+    let cancelled = ANTIGRAVITY_AUTHORIZATION
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(id, _)| *id == request_id)
+        .map(|(_, cancelled)| cancelled.clone());
+    if let Some(cancelled) = cancelled {
+        run_blocking(move || {
+            *cancelled.lock().unwrap() = true;
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn switch_antigravity_account(
+    app: tauri::AppHandle,
+    account_id: String,
+) -> Result<localagentmanager_core::AntigravitySwitchResult, AppError> {
+    run_blocking(move || {
+        static SWITCH: Mutex<()> = Mutex::new(());
+        let _guard = SWITCH.try_lock().map_err(|_| {
+            AppError::new(
+                "AGY_SWITCH_BUSY",
+                "An Antigravity account switch is in progress.",
+            )
+        })?;
+        let home = home_root()?;
+        let _ = app.emit("antigravity-account-switch", true);
+        let result = localagentmanager_core::switch_antigravity_account(&home, &account_id);
+        let _ = app.emit("antigravity-account-switch", false);
+        result
+    })
+    .await
 }
 
 #[tauri::command]

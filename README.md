@@ -98,8 +98,6 @@ How PAT mode switches the Codex App:
 * **Unavailable switches**: The button is disabled and its tooltip explains why: the `main` profile, accounts that are not signed in, API-key Codex accounts (use them from Profile wrappers), or a provider set by hand in `config.toml`.
 * Don't run `codex login` against the default `~/.codex` while PAT mode is in use. Sign in through LAM so each account keeps its own directory.
 
-![LAM Settings for Profile or PAT visibility and handoff terminal selection](docs/assets/lam-settings.png)
-
 ---
 
 ### 3. Fast Session Account Import (sub2api-style)
@@ -109,8 +107,6 @@ Skip repetitive browser OAuth logins with LAM's instant session import:
 * **Paste Session JSON Directly**: Paste exported ChatGPT Session JSON (containing `accessToken`, `idToken`, etc.) or standard `auth.json`.
 * **Automatic Profile / PAT Provisioning**: Automatically parses token expiration and plan type (Plus, Team, Enterprise, etc.), converting it into a ready-to-use Codex Profile with an isolated environment and wrapper.
 * **CPA Export Support**: Export any active account's credentials to standard CPA JSON format for easy backup or migration between devices.
-
-![Import trusted ChatGPT Session JSON into a separate Codex Profile](docs/assets/lam-import-session.png)
 
 ---
 
@@ -155,8 +151,11 @@ For full security specifications, see [Security and Data Safety](docs/03-securit
 ### Installers (macOS Apple Silicon)
 
 See [LamDock Releases](https://github.com/labuno/lamdock/releases) for published artifacts.
-The local 0.4.4 build still requires real-account GUI acceptance and formal signing/notarization;
-it is not a published release.
+Pushes to `main` and manual Release workflow runs upload an Apple Silicon DMG and SHA-256 checksum
+to the Actions run. Matching `v<version>` tags also publish a GitHub Release; prerelease versions
+such as `-rc2` are marked as prereleases. These builds use ad-hoc signing and are not notarized.
+
+The screenshots above use sample data and may show an earlier interface.
 
 * Open a published DMG and drag `LamDock.app` into `Applications`.
 * Requirements: macOS 12+ and the official Codex CLI.

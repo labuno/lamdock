@@ -18,13 +18,23 @@ import { quotaRefreshProfileIds } from '../lib/quota';
 
 const DIVERGED_KEY = 'lam-diverged-session-strategy';
 
-function isCompatibilityConfirmationRequired(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === 'object' &&
-    'code' in error &&
-    (error as { code?: unknown }).code === 'RELAY_COMPATIBILITY_CONFIRMATION_REQUIRED',
-  );
+function confirmRelayRetry(error: unknown) {
+  if (!error || typeof error !== 'object' || !('code' in error)) return null;
+  if (error.code === 'RELAY_COMPATIBILITY_CONFIRMATION_REQUIRED') {
+    return window.confirm(
+      'This handoff only drops display metadata. Continue with the target Provider?',
+    )
+      ? { confirmCompatibilityLoss: true }
+      : null;
+  }
+  if (error.code === 'RELAY_COMPATIBILITY_BLOCKED') {
+    return window.confirm(
+      'The target Provider cannot resume this history directly. Start a new session on the target account using the conversation text?',
+    )
+      ? { summarizeUnsupportedHistory: true }
+      : null;
+  }
+  return null;
 }
 
 function readDivergedStrategy(): DivergedSessionStrategy {
@@ -183,24 +193,21 @@ export const useAccountStore = create<AccountState>()(
         try {
           result = await api.relayResumeSession(request);
         } catch (error) {
-          if (
-            !isCompatibilityConfirmationRequired(error) ||
-            !window.confirm(
-              'This handoff only drops display metadata. Continue with the target Provider?',
-            )
-          )
-            throw error;
-          result = await api.relayResumeSession({
-            ...request,
-            confirmCompatibilityLoss: true,
-          });
+          const options = confirmRelayRetry(error);
+          if (!options) throw error;
+          result = await api.relayResumeSession({ ...request, ...options });
         }
+        const summary = result.action === 'started_summary';
         set({ selectedAccountId: account.id });
-        useSessionStore.getState().setSelectedSessionId(session.id);
+        useSessionStore.getState().setSelectedSessionId(summary ? '' : session.id);
         useSessionStore.getState().setResume(result.resume);
         await api.openTerminalWithCommand(result.resume.command);
         const actionLabel = result.action === 'already_current' ? 'already current' : result.action;
-        app.setStatus(`Handoff ${actionLabel}: ${session.id} on ${account.id}`);
+        app.setStatus(
+          summary
+            ? `Handoff opened a new session on ${account.id} with conversation context`
+            : `Handoff ${actionLabel}: ${session.id} on ${account.id}`,
+        );
         if (result.warnings.length) app.setError(result.warnings.join(' '));
         return true;
       } catch (err) {

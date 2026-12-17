@@ -6,6 +6,11 @@ import {
   getApiAccountConnectionV2,
   updateApiAccountConnectionV2,
   getAntigravityPort,
+  rememberCurrentAntigravityAccount,
+  authorizeAntigravityAccount,
+  cancelAntigravityAuthorization,
+  getAntigravityAccountOverview,
+  switchAntigravityAccount,
   setAntigravityPort,
   listSessionsPage,
   querySessionsPage,
@@ -35,6 +40,37 @@ beforeEach(() => {
 });
 
 describe('PAT API functions', () => {
+  it('sends only an authorization request identifier through Tauri', async () => {
+    mockInvoke.mockResolvedValueOnce({ id: 'agy-a', email: 'a@example.test' });
+    await authorizeAntigravityAccount('request-id');
+    await cancelAntigravityAuthorization('request-id');
+    expect(mockInvoke.mock.calls).toEqual([
+      ['authorize_antigravity_account', { requestId: 'request-id' }],
+      ['cancel_antigravity_authorization', { requestId: 'request-id' }],
+    ]);
+  });
+  it('requests an Agents restart with only the saved account identifier', async () => {
+    const result = { account: { id: 'agy-a', email: 'a@example.test' }, status: 'restartRequested' };
+    mockInvoke.mockResolvedValue(result);
+    expect(await switchAntigravityAccount('agy-a')).toEqual(result);
+    expect(mockInvoke).toHaveBeenCalledWith('switch_antigravity_account', { accountId: 'agy-a' });
+  });
+
+  it('reads Antigravity account metadata without a quota request', async () => {
+    const summary = { accounts: [], currentEmail: 'agy@example.test' };
+    mockInvoke.mockResolvedValue(summary);
+    expect(await getAntigravityAccountOverview()).toEqual(summary);
+    expect(mockInvoke).toHaveBeenCalledWith('get_antigravity_account_overview');
+  });
+
+  it('saves the current Antigravity account without a credential payload', async () => {
+    const account = { id: 'agy-a', email: 'a@example.test' };
+    mockInvoke.mockResolvedValue(account);
+
+    expect(await rememberCurrentAntigravityAccount()).toEqual(account);
+    expect(mockInvoke).toHaveBeenCalledWith('remember_current_antigravity_account');
+  });
+
   it('reads what the Codex App currently runs on', async () => {
     mockInvoke.mockResolvedValue({ kind: 'provider', accountId: null, providerId: 'account-pro' });
 

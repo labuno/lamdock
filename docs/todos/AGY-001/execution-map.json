@@ -1,0 +1,166 @@
+{
+  "schema_version": 5,
+  "plan_id": "AGY-001",
+  "project_root": "../../..",
+  "source_plan": "docs/AGY-001-antigravity-app-account-plan.md",
+  "traceability": "traceability.json",
+  "work_packages": [
+    "AGY-001A",
+    "AGY-001B",
+    "AGY-001C"
+  ],
+  "nodes": [
+    {
+      "id": "AGY-001-01",
+      "title": "保存官方登录态",
+      "work_packages": [
+        "AGY-001A"
+      ],
+      "source_sections": [
+        "## 2. 原生登录态",
+        "## 4. 接入与验收",
+        "## 5. 工作包"
+      ],
+      "todo": "AGY-001-01-account-records.md",
+      "maturity": "DECOMPOSED",
+      "elaboration_blockers": [],
+      "readiness": "READY",
+      "status": "验证成功",
+      "depends_on": [],
+      "blockers": [],
+      "consumes": [],
+      "produces": [
+        {
+          "id": "artifact:agy-native-accounts",
+          "kind": "backend_behavior",
+          "description": "显式采集登录后的原生账号，验证身份一致，钥匙串保存会话，持久化展示清单。"
+        }
+      ],
+      "integration_gates": [
+        "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib --test phase1_core",
+        "cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --bin localagentmanager --locked"
+      ],
+      "evidence": [
+        {
+          "command": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib --test phase1_core",
+          "result": "PASS",
+          "scope": "macOS：81 个 Rust 单测和 75 个集成测试。账号流程和原生 SQLite 适配器使用测试数据。",
+          "verified_at": "2026-11-30T11:38:35+08:00"
+        },
+        {
+          "command": "cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --bin localagentmanager --locked",
+          "result": "PASS",
+          "scope": "macOS：桌面二进制和三个 Tauri 命令通过编译",
+          "verified_at": "2026-11-30T11:38:35+08:00"
+        }
+      ]
+    },
+    {
+      "id": "AGY-001-03",
+      "title": "桌面 App 手动切换",
+      "work_packages": [
+        "AGY-001B"
+      ],
+      "source_sections": [
+        "## 1. 目标和范围",
+        "## 2. 原生登录态",
+        "## 3. 切换流程",
+        "## 4. 接入与验收",
+        "## 5. 工作包"
+      ],
+      "todo": "AGY-001-03-app-switch.md",
+      "maturity": "DECOMPOSED",
+      "elaboration_blockers": [],
+      "readiness": "BLOCKED",
+      "status": "待执行",
+      "depends_on": [
+        "AGY-001-01"
+      ],
+      "blockers": [
+        "macos:需要两个已授权账号完成 A → B → A 实机验收"
+      ],
+      "consumes": [
+        "artifact:agy-native-accounts"
+      ],
+      "produces": [
+        {
+          "id": "artifact:agy-desktop-switch",
+          "kind": "backend_behavior",
+          "description": "对目标 App 串行执行退出、应用、启动，在真实双账号上验收。"
+        }
+      ],
+      "integration_gates": [
+        "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib --test phase1_core",
+        "cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --bin localagentmanager --locked",
+        "两账号 macOS Agents App A → B → A 实际请求"
+      ],
+      "evidence": [
+        {
+          "command": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib --test phase1_core",
+          "result": "PASS",
+          "scope": "macOS：81 个 Rust 单测和 75 个集成测试。账号流程和原生 SQLite 适配器使用测试数据。",
+          "verified_at": "2026-11-30T11:38:35+08:00"
+        },
+        {
+          "command": "cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --bin localagentmanager --locked",
+          "result": "PASS",
+          "scope": "macOS：桌面二进制和三个 Tauri 命令通过编译",
+          "verified_at": "2026-11-30T11:38:35+08:00"
+        }
+      ]
+    },
+    {
+      "id": "AGY-001-04",
+      "title": "接入现有账号卡片",
+      "work_packages": [
+        "AGY-001C"
+      ],
+      "source_sections": [
+        "## 1. 目标和范围",
+        "## 2. 原生登录态",
+        "## 3. 切换流程",
+        "## 4. 接入与验收",
+        "## 5. 工作包"
+      ],
+      "todo": "AGY-001-04-account-dashboard.md",
+      "maturity": "DECOMPOSED",
+      "elaboration_blockers": [],
+      "readiness": "BLOCKED",
+      "status": "待执行",
+      "depends_on": [
+        "AGY-001-01",
+        "AGY-001-03"
+      ],
+      "blockers": [],
+      "consumes": [
+        "artifact:agy-native-accounts",
+        "artifact:agy-desktop-switch"
+      ],
+      "produces": [
+        {
+          "id": "artifact:agy-card-wiring",
+          "kind": "frontend_behavior",
+          "description": "沿用现有卡片，添加账号操作和切换后的当前额度刷新。"
+        }
+      ],
+      "integration_gates": [
+        "cd apps/desktop && npm test",
+        "cd apps/desktop && npm run build"
+      ],
+      "evidence": [
+        {
+          "command": "cd apps/desktop && npm test",
+          "result": "PASS",
+          "scope": "343 项前端测试，覆盖保存、首屏识别、手动切换、重复请求、失败重试和切换期间旧额度失效。",
+          "verified_at": "2026-11-30T16:30:00+08:00"
+        },
+        {
+          "command": "cd apps/desktop && npm run build",
+          "result": "PASS",
+          "scope": "桌面生产前端构建。",
+          "verified_at": "2026-11-30T16:30:00+08:00"
+        }
+      ]
+    }
+  ]
+}

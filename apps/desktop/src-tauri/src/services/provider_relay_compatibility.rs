@@ -238,9 +238,8 @@ fn classify_line(index: usize, line: &str) -> Vec<RelayHistoryItem> {
         envelope_type
     };
     let kind = match item_type {
-        "session_meta" | "turn_context" | "token_count" | "task_started" | "task_complete" => {
-            RelayHistoryItemKind::RepresentationMetadata
-        }
+        "session_meta" | "turn_context" | "token_count" | "token_usage_record" | "world_state"
+        | "task_started" | "task_complete" => RelayHistoryItemKind::RepresentationMetadata,
         "event_msg" => match payload.get("type").and_then(Value::as_str) {
             Some("user_message" | "agent_message") => RelayHistoryItemKind::Text,
             _ => RelayHistoryItemKind::RepresentationMetadata,

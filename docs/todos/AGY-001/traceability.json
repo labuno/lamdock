@@ -1,0 +1,310 @@
+{
+  "schema_version": 1,
+  "plan_id": "AGY-001",
+  "source_documents": [
+    {
+      "id": "plan",
+      "path": "docs/AGY-001-antigravity-app-account-plan.md",
+      "sha256": "302e6eb0c4f61e9aabb1480f526c28a650b1a2fc03bbe2ba780b4c7eaf60bf1f",
+      "role": "primary"
+    }
+  ],
+  "review_dimensions": [
+    {
+      "id": "objective",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-01"
+      ],
+      "rationale": "支持手动切号。"
+    },
+    {
+      "id": "scope",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-02",
+        "REQ-03"
+      ],
+      "rationale": "保持布局并继续当前账号额度。"
+    },
+    {
+      "id": "steps",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-05",
+        "REQ-07"
+      ],
+      "rationale": "可观察的保存、退出、启动。"
+    },
+    {
+      "id": "interfaces",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-06",
+        "REQ-08",
+        "REQ-09"
+      ],
+      "rationale": "命令和 DTO 能被现有界面消费。"
+    },
+    {
+      "id": "work_packages",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-14",
+        "REQ-15",
+        "REQ-16"
+      ],
+      "rationale": "保留三个有效交付。"
+    },
+    {
+      "id": "test_matrix",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-10"
+      ],
+      "rationale": "凭据与身份核验测试。"
+    },
+    {
+      "id": "verification",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-11"
+      ],
+      "rationale": "真实双账号与本机验证。"
+    },
+    {
+      "id": "done_criteria",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-13"
+      ],
+      "rationale": "保留主要应用回归。"
+    },
+    {
+      "id": "stop_conditions",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-12"
+      ],
+      "rationale": "真实身份验证失败时保留待验收结果。"
+    },
+    {
+      "id": "external_sources",
+      "disposition": "covered",
+      "requirement_ids": [
+        "REQ-04"
+      ],
+      "rationale": "本机原生键及源码确定候选切换方式。"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "REQ-01",
+      "kind": "objective",
+      "source_document": "plan",
+      "source_section": "## 1. 目标和范围",
+      "source_quote": "LamDock 串联退出、应用登录态和重新启动",
+      "statement": "用户点选后重启进入选中账号。",
+      "verification": "A → B → A 实机。",
+      "node_ids": [
+        "AGY-001-03",
+        "AGY-001-04"
+      ]
+    },
+    {
+      "id": "REQ-02",
+      "kind": "scope",
+      "source_document": "plan",
+      "source_section": "## 1. 目标和范围",
+      "source_quote": "保留主窗口和托盘现有 Antigravity 卡片布局",
+      "statement": "保留当前界面，只接入账号动作。",
+      "verification": "现有前端回归。",
+      "node_ids": [
+        "AGY-001-04"
+      ]
+    },
+    {
+      "id": "REQ-03",
+      "kind": "scope",
+      "source_document": "plan",
+      "source_section": "## 1. 目标和范围",
+      "source_quote": "额度继续走现有当前会话读取和快照路径",
+      "statement": "当前账号使用现有读取路径。",
+      "verification": "已有配额和切换时刷新测试。",
+      "node_ids": [
+        "AGY-001-04"
+      ]
+    },
+    {
+      "id": "REQ-04",
+      "kind": "external_sources",
+      "source_document": "plan",
+      "source_section": "## 2. 原生登录态",
+      "source_quote": "独立 App bundle ID 为",
+      "statement": "原生适配器操作实际共享登录项并仅重启独立 Agents App。",
+      "verification": "检查 macOS App 和存储识别。",
+      "node_ids": [
+        "AGY-001-01",
+        "AGY-001-03"
+      ]
+    },
+    {
+      "id": "REQ-05",
+      "kind": "steps",
+      "source_document": "plan",
+      "source_section": "## 2. 原生登录态",
+      "source_quote": "显式保存通过官方授权结果或共享登录材料确认身份",
+      "statement": "账号保存校验身份、复用稳定 ID。",
+      "verification": "重复保存、错身份和读写失败用例。",
+      "node_ids": [
+        "AGY-001-01"
+      ]
+    },
+    {
+      "id": "REQ-06",
+      "kind": "interfaces",
+      "source_document": "plan",
+      "source_section": "## 2. 原生登录态",
+      "source_quote": "认证记录通过系统钥匙串按账号存放",
+      "statement": "只向前端返回 ID 和邮箱。",
+      "verification": "元数据与凭据分别测试。",
+      "node_ids": [
+        "AGY-001-01",
+        "AGY-001-04"
+      ]
+    },
+    {
+      "id": "REQ-07",
+      "kind": "steps",
+      "source_document": "plan",
+      "source_section": "## 3. 切换流程",
+      "source_quote": "正常关闭 App 并等它退出后",
+      "statement": "按实际退出顺序串联并在失败时恢复。",
+      "verification": "时序和回滚测试。",
+      "node_ids": [
+        "AGY-001-03"
+      ]
+    },
+    {
+      "id": "REQ-08",
+      "kind": "interfaces",
+      "source_document": "plan",
+      "source_section": "## 3. 切换流程",
+      "source_quote": "启动请求被系统接受时返回「账号待核验」",
+      "statement": "区分启动受理和已核验。",
+      "verification": "切换结果 DTO 与实机核对。",
+      "node_ids": [
+        "AGY-001-03",
+        "AGY-001-04"
+      ]
+    },
+    {
+      "id": "REQ-09",
+      "kind": "interfaces",
+      "source_document": "plan",
+      "source_section": "## 4. 接入与验收",
+      "source_quote": "账号列表、保存当前会话、浏览器授权及取消、切换操作",
+      "statement": "现有界面可读取和保存账号、启动及取消浏览器授权、切换账号。",
+      "verification": "命令编译与 Invoke 测试。",
+      "node_ids": [
+        "AGY-001-01",
+        "AGY-001-03",
+        "AGY-001-04"
+      ]
+    },
+    {
+      "id": "REQ-10",
+      "kind": "test_matrix",
+      "source_document": "plan",
+      "source_section": "## 4. 接入与验收",
+      "source_quote": "序列化列表和错误不得含原生凭据",
+      "statement": "测试替身验证授权材料与 UI 数据边界。",
+      "verification": "Rust 模拟环境测试。",
+      "node_ids": [
+        "AGY-001-01",
+        "AGY-001-03"
+      ]
+    },
+    {
+      "id": "REQ-11",
+      "kind": "verification",
+      "source_document": "plan",
+      "source_section": "## 4. 接入与验收",
+      "source_quote": "每次重启核对 App 实际身份",
+      "statement": "验证真实切换并做真实请求。",
+      "verification": "两个真实账号端到端。",
+      "node_ids": [
+        "AGY-001-03"
+      ]
+    },
+    {
+      "id": "REQ-12",
+      "kind": "stop_conditions",
+      "source_document": "plan",
+      "source_section": "## 4. 接入与验收",
+      "source_quote": "切号不算验收完成",
+      "statement": "实机未核验时保留试用和未交付状态。",
+      "verification": "切换节点实机证据。",
+      "node_ids": [
+        "AGY-001-03",
+        "AGY-001-04"
+      ]
+    },
+    {
+      "id": "REQ-13",
+      "kind": "done_criteria",
+      "source_document": "plan",
+      "source_section": "## 4. 接入与验收",
+      "source_quote": "现有 Antigravity 额度展示和 Codex 卡片回归通过",
+      "statement": "以原生、前端等验证收尾。",
+      "verification": "相关 Rust、前端、实机验收。",
+      "node_ids": [
+        "AGY-001-01",
+        "AGY-001-03",
+        "AGY-001-04"
+      ]
+    },
+    {
+      "id": "REQ-14",
+      "kind": "work_packages",
+      "source_document": "plan",
+      "source_section": "## 5. 工作包",
+      "source_quote": "| AGY-001A |",
+      "statement": "交付对应工作包。",
+      "verification": "节点验收。",
+      "node_ids": [
+        "AGY-001-01"
+      ]
+    },
+    {
+      "id": "REQ-15",
+      "kind": "work_packages",
+      "source_document": "plan",
+      "source_section": "## 5. 工作包",
+      "source_quote": "| AGY-001B |",
+      "statement": "交付对应工作包。",
+      "verification": "节点验收。",
+      "node_ids": [
+        "AGY-001-03"
+      ]
+    },
+    {
+      "id": "REQ-16",
+      "kind": "work_packages",
+      "source_document": "plan",
+      "source_section": "## 5. 工作包",
+      "source_quote": "| AGY-001C |",
+      "statement": "交付对应工作包。",
+      "verification": "节点验收。",
+      "node_ids": [
+        "AGY-001-04"
+      ]
+    }
+  ],
+  "review": {
+    "status": "PASS",
+    "unresolved_requirements": [],
+    "unjustified_nodes": [],
+    "reviewed_at": "2026-11-30T11:32:35+08:00"
+  }
+}

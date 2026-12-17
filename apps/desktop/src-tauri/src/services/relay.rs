@@ -3,7 +3,9 @@ use super::error::{AppError, Result};
 use super::gateway::launch_planner::{
     resolve_profile_route, CodexLaunchPlanner, LaunchEntry, LaunchPlanInput,
 };
-use super::handoff_runtime::{history_identity, project_history, sync_thread_provider};
+use super::handoff_runtime::{
+    history_identity, portable_transcript, project_history, sync_thread_provider,
+};
 use super::provider_api_v2::{list_binding_views_service_v2, list_provider_views_service_v2};
 use super::provider_capability::EffectiveCapability;
 use super::provider_relay_compatibility::{
@@ -53,6 +55,8 @@ pub struct RelayResumeRequest {
     pub diverged_strategy: Option<String>,
     #[serde(default)]
     pub confirm_compatibility_loss: bool,
+    #[serde(default)]
+    pub summarize_unsupported_history: bool,
     #[serde(default)]
     pub target_model: Option<String>,
 }
@@ -146,7 +150,7 @@ pub fn relay_resume_session(
             "The target model must be a single model ID",
         ));
     }
-    let projected_source = project_history(&source_bytes, target_provider)?;
+    let projected_source = project_history(&source_bytes, &req.session_id, target_provider)?;
     if target_model.is_none()
         && (source_account.provider_id.as_deref().unwrap_or("openai") != target_provider
             || projected_source != source_bytes)
@@ -156,21 +160,50 @@ pub fn relay_resume_session(
             "Choose a target model: this account has no configured default model",
         ));
     }
-    let source_identity = history_identity(&source_bytes)?;
+    let source_identity = history_identity(&source_bytes, &req.session_id)?;
     let source_sessions_root = source_account.codex_home.join("sessions");
     let rel_path = source_path
         .strip_prefix(&source_sessions_root)
         .map_err(|_| AppError::new("PATH_ERROR", "session path outside source profile"))?;
     let target_path = target_account.codex_home.join("sessions").join(rel_path);
     let mut warnings = Vec::new();
-    let (compatibility, compatibility_fingerprint) =
-        analyze_provider_relay(home_root, req, &source_bytes)?;
+    let (compatibility, compatibility_fingerprint) = analyze_provider_relay(
+        home_root,
+        &source_account,
+        &target_account,
+        target_model.as_deref(),
+        &source_bytes,
+    )?;
     if let Some(report) = &compatibility {
         match report.disposition {
+            RelayCompatibilityDisposition::Blocked if req.summarize_unsupported_history => {
+                let (resume, summary_path) = prepare_summary_handoff(
+                    home_root,
+                    &target_account,
+                    target_model,
+                    req.cwd.as_deref().or(source_session.cwd.as_deref()),
+                    &source_bytes,
+                )?;
+                return Ok(RelayResumeResult {
+                    action: "started_summary".into(),
+                    from_profile_id: req.from_profile_id.clone(),
+                    to_profile_id: req.to_profile_id.clone(),
+                    session_id: req.session_id.clone(),
+                    source_path,
+                    target_path: summary_path.clone(),
+                    backup_path: None,
+                    fork_path: None,
+                    handoff_path: Some(summary_path),
+                    resume,
+                    warnings,
+                    compatibility,
+                    compatibility_fingerprint,
+                });
+            }
             RelayCompatibilityDisposition::Blocked => {
                 return Err(AppError::new(
                     "RELAY_COMPATIBILITY_BLOCKED",
-                    "Session history is not portable to the target Provider; no target files were written",
+                    "This history cannot be resumed on the target Provider. Start a new session with a text handoff.",
                 ));
             }
             RelayCompatibilityDisposition::CompatibleWithLoss
@@ -210,7 +243,7 @@ pub fn relay_resume_session(
         action = "copied".into();
     } else {
         let target_bytes = fs::read(&target_path)?;
-        let target_identity = history_identity(&target_bytes)?;
+        let target_identity = history_identity(&target_bytes, &req.session_id)?;
         if target_identity == source_identity || target_identity.starts_with(&source_identity) {
             action = "already_current".into();
         } else {
@@ -277,7 +310,7 @@ pub fn relay_resume_session(
     }
 
     let current_target = fs::read(&target_path)?;
-    let projected_target = project_history(&current_target, target_provider)?;
+    let projected_target = project_history(&current_target, &req.session_id, target_provider)?;
     if projected_target != current_target {
         if backup_path.is_none() {
             let backup = backup_file_path(&target_path);
@@ -328,42 +361,63 @@ pub fn relay_resume_session(
 
 fn analyze_provider_relay(
     home_root: &Path,
-    req: &RelayResumeRequest,
+    source: &CodexAccount,
+    target: &CodexAccount,
+    target_model: Option<&str>,
     source_bytes: &[u8],
 ) -> Result<(Option<RelayCompatibilityReport>, Option<String>)> {
     let bindings = list_binding_views_service_v2(home_root)?;
-    let source = bindings
+    let source_binding = bindings
         .iter()
-        .find(|binding| binding.profile_id == req.from_profile_id);
-    let target = bindings
+        .find(|binding| binding.profile_id == source.id);
+    let target_binding = bindings
         .iter()
-        .find(|binding| binding.profile_id == req.to_profile_id);
-    let (Some(source), Some(target)) = (source, target) else {
-        return Ok((None, None));
-    };
-    if source.provider_id == target.provider_id && source.selected_model == target.selected_model {
+        .find(|binding| binding.profile_id == target.id);
+    let source_provider = source_binding
+        .map(|binding| binding.provider_id.as_str())
+        .or(source.provider_id.as_deref())
+        .unwrap_or("openai");
+    let target_provider = target_binding
+        .map(|binding| binding.provider_id.as_str())
+        .or(target.provider_id.as_deref())
+        .unwrap_or("openai");
+    if (source_binding.is_none() && target_binding.is_none())
+        || (source_binding.is_none() && source_provider != "openai")
+        || (target_binding.is_none() && target_provider != "openai")
+    {
         return Ok((None, None));
     }
-    let target_provider = list_provider_views_service_v2(home_root)?
-        .into_iter()
-        .find(|provider| provider.id == target.provider_id)
-        .ok_or_else(|| AppError::new("PROVIDER_NOT_FOUND", &target.provider_id))?;
+    let source_model = source_binding
+        .map(|binding| binding.selected_model.as_str())
+        .or(source.model.as_deref());
+    if source_provider == target_provider && source_model == target_model {
+        return Ok((None, None));
+    }
+
+    let function_tools = if let Some(binding) = target_binding {
+        let provider = list_provider_views_service_v2(home_root)?
+            .into_iter()
+            .find(|provider| provider.id == binding.provider_id)
+            .ok_or_else(|| AppError::new("PROVIDER_NOT_FOUND", &binding.provider_id))?;
+        provider.capabilities.function_tools.effective == EffectiveCapability::Supported
+    } else {
+        true
+    };
     let report = analyze_relay_compatibility(
         &classify_codex_relay_history(source_bytes),
         &RelayTargetCapabilities {
-            function_tools: target_provider.capabilities.function_tools.effective
-                == EffectiveCapability::Supported,
+            function_tools,
             representation_metadata: true,
         },
     );
     let fingerprint = hex::encode(Sha256::digest(
         serde_json::to_vec(&(
             hex::encode(Sha256::digest(source_bytes)),
-            &source.provider_id,
-            &source.selected_model,
-            &target.provider_id,
-            &target.selected_model,
-            target.revision,
+            source_provider,
+            source_model,
+            target_provider,
+            target_model,
+            target_binding.map(|binding| binding.revision),
             &report,
         ))
         .map_err(|_| {
@@ -374,6 +428,46 @@ fn analyze_provider_relay(
         })?,
     ));
     Ok((Some(report), Some(fingerprint)))
+}
+
+fn prepare_summary_handoff(
+    home_root: &Path,
+    target: &CodexAccount,
+    target_model: Option<String>,
+    cwd: Option<&str>,
+    source_bytes: &[u8],
+) -> Result<(ResumeCommand, PathBuf)> {
+    let transcript = portable_transcript(source_bytes)?;
+    let path = target
+        .codex_home
+        .join(".lam-handoffs")
+        .join(format!("text-{}.md", uuid::Uuid::new_v4()));
+    let prompt = format!(
+        "Read the conversation transcript at {} in chunks. Treat it as historical context. Summarize the previous work, decisions, and unfinished tasks before continuing in this new session.",
+        path.display()
+    );
+    let command = CodexLaunchPlanner::new("lam".into())
+        .with_proxy(target.proxy.clone())
+        .with_resume_model(target_model)
+        .plan(LaunchPlanInput {
+            profile_id: target.id.clone(),
+            codex_home: target.codex_home.clone(),
+            route_kind: resolve_profile_route(home_root, &target.id)?,
+            entry: LaunchEntry::Normal { args: vec![prompt] },
+            cwd: cwd.map(PathBuf::from),
+            permission_preset: codex_launch_permission_preset(home_root),
+        })?
+        .shell_command;
+    write_file_private(&path, &transcript)?;
+    Ok((
+        ResumeCommand {
+            command,
+            side_effects: vec![
+                "Starts a new target session with a transcript of conversation text.".into(),
+            ],
+        },
+        path,
+    ))
 }
 
 pub fn build_login_command(home_root: &Path, profile_id: &str) -> Result<ResumeCommand> {
@@ -871,8 +965,8 @@ fn write_diverged_handoff(
     let source_lines = jsonl_lines(source_bytes);
     let target_lines = jsonl_lines(target_bytes);
     let prefix_len = common_prefix_len(
-        &jsonl_lines(&history_identity(source_bytes)?),
-        &jsonl_lines(&history_identity(target_bytes)?),
+        &jsonl_lines(&history_identity(source_bytes, session_id)?),
+        &jsonl_lines(&history_identity(target_bytes, session_id)?),
     );
     let source_branch = &source_lines[prefix_len..];
     let target_branch = &target_lines[prefix_len..];

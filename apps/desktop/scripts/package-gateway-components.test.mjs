@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -104,4 +104,38 @@ test('DMG creation rejects a signed app containing lam-core before staging', mac
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /development binary lam-core must not be bundled/);
   await assert.rejects(access(path.join(root, 'src-tauri/target/release/bundle/gateway-dmg-staging')), { code: 'ENOENT' });
+});
+
+test('DMG rebuild verifies a new image while the previous output is attached', macOnly, async (t) => {
+  const { root } = await bundleFixture(t);
+  const finalized = runPackaging(root, 'finalize');
+  assert.equal(finalized.status, 0, finalized.stderr);
+  const firstBuild = runPackaging(root, 'dmg');
+  assert.equal(firstBuild.status, 0, firstBuild.stderr);
+
+  const destination = path.join(root, 'src-tauri/target/release/bundle/dmg');
+  const [name] = (await readdir(destination)).filter((file) => file.endsWith('.dmg'));
+  assert.ok(name);
+  const output = path.join(destination, name);
+  const attached = spawnSync('/usr/bin/hdiutil', ['attach', '-readonly', '-nomount', output], {
+    encoding: 'utf8',
+  });
+  assert.equal(attached.status, 0, attached.stderr);
+  const device = attached.stdout.match(/^(\/dev\/disk\d+)\s/m)?.[1];
+  assert.ok(device, attached.stdout);
+
+  let rebuilt;
+  let detached;
+  try {
+    rebuilt = runPackaging(root, 'dmg');
+  } finally {
+    detached = spawnSync('/usr/bin/hdiutil', ['detach', device], { encoding: 'utf8' });
+  }
+  assert.equal(rebuilt.status, 0, rebuilt.stderr);
+  assert.equal(detached.status, 0, detached.stderr);
+  const image = await readFile(output);
+  assert.equal(
+    await readFile(`${output}.sha256`, 'utf8'),
+    `${createHash('sha256').update(image).digest('hex')}  ${name}\n`,
+  );
 });

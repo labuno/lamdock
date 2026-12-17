@@ -390,7 +390,7 @@ describe('handoff navigation and entry points', () => {
     expect(screen.getByText('TEAM')).toBeTruthy();
   });
 
-  it('renders Antigravity quota summary groups with weekly and five hour buckets', () => {
+  it('renders a single Antigravity account card with dual-pool five-hour and weekly buckets', () => {
     render(
       <Overview
         {...overviewProps()}
@@ -449,19 +449,67 @@ describe('handoff navigation and entry points', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: /antigravity/i }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Antigravity 1' }));
 
-    expect(screen.getByRole('heading', { name: 'Gemini Models' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Claude and GPT models' })).toBeTruthy();
-    expect(screen.getAllByText('Weekly Limit').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('5h').length).toBeGreaterThan(0);
-    expect(screen.getByText('Gemini Flash')).toBeTruthy();
-    expect(screen.getByText('Claude Sonnet')).toBeTruthy();
-    expect(screen.getByText('GPT-OSS')).toBeTruthy();
+    const accountCards = screen.getAllByRole('article', { name: 'Antigravity account' });
+    expect(accountCards).toHaveLength(1);
+    const card = accountCards[0];
+    expect(within(card).getByRole('heading', { name: 'Gemini Models' })).toBeTruthy();
+    expect(within(card).getByRole('heading', { name: 'Claude and GPT models' })).toBeTruthy();
+    expect(within(card).getAllByText('Weekly Limit').length).toBeGreaterThan(0);
+    expect(within(card).getAllByText('5h').length).toBeGreaterThan(0);
+    expect(within(card).getByText('82%')).toBeTruthy();
+    expect(within(card).getByText('91%')).toBeTruthy();
+    expect(within(card).getByText('Gemini Flash')).toBeTruthy();
+    expect(within(card).getByText('Claude Sonnet')).toBeTruthy();
+    expect(within(card).getByText('GPT-OSS')).toBeTruthy();
     expect(screen.queryByText('No Antigravity models found.')).toBeNull();
   });
 
-  it('counts Antigravity models and groups separately in overview metrics', () => {
+  it('renders a single Antigravity account card when the source returns quota groups without models', () => {
+    render(
+      <Overview
+        {...overviewProps()}
+        antigravityQuota={{
+          ok: true,
+          models: [],
+          groups: [
+            {
+              displayName: 'Gemini Models',
+              buckets: [{ displayName: 'Weekly Limit', window: 'weekly', remainingFraction: 0.8 }],
+            },
+          ],
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Antigravity 1' }));
+    expect(screen.getByRole('heading', { name: 'Antigravity Accounts' })).toBeTruthy();
+    expect(screen.getByText('1 active · 1 quota pool')).toBeTruthy();
+    const card = screen.getByRole('article', { name: 'Antigravity account' });
+    expect(within(card).getByText('80%')).toBeTruthy();
+  });
+
+  it('shows cached Antigravity quota without marking the session active', () => {
+    render(
+      <Overview
+        {...overviewProps()}
+        antigravityQuota={{
+          ok: true,
+          models: [{ label: 'Gemini Flash', remainingFraction: 0.8 }],
+          cachedAt: Date.now(),
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Antigravity 0' }));
+    const card = screen.getByRole('article', { name: 'Antigravity account' });
+    expect(within(card).getByText('Cached')).toBeTruthy();
+    expect(within(card).getByText('80%')).toBeTruthy();
+    expect(within(card).queryByText('Active')).toBeNull();
+  });
+
+  it('counts Antigravity active account and quota pools separately in overview metrics', () => {
     render(
       <Overview
         {...overviewProps()}
@@ -490,11 +538,9 @@ describe('handoff navigation and entry points', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /antigravity/i }));
 
-    expect(within(screen.getByRole('article', { name: 'Models' })).getByText('2/3')).toBeTruthy();
-    expect(within(screen.getByRole('article', { name: 'Groups' })).getByText('2')).toBeTruthy();
-    expect(
-      within(screen.getByRole('article', { name: 'Models usable' })).getByText('2'),
-    ).toBeTruthy();
+    expect(within(screen.getByRole('article', { name: 'Accounts' })).getByText('1/1')).toBeTruthy();
+    expect(within(screen.getByRole('article', { name: 'Quota pools' })).getByText('2')).toBeTruthy();
+    expect(within(screen.getByRole('article', { name: 'Pools usable' })).getByText('1')).toBeTruthy();
   });
 
   it('renders API-key-like Codex auth as generic Auth on account cards', () => {

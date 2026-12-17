@@ -199,6 +199,7 @@ export type RelayResumeRequest = {
   cwd?: string | null;
   divergedStrategy?: DivergedSessionStrategy | null;
   confirmCompatibilityLoss?: boolean;
+  summarizeUnsupportedHistory?: boolean;
 };
 
 export type RelayResumeResult = {
@@ -624,11 +625,27 @@ export type AntigravityQuotaGroup = {
 };
 
 export type AntigravityQuotaResponse = {
+  cachedAt?: number;
   ok: boolean;
   models: AntigravityModelQuota[];
   description?: string | null;
   groups?: AntigravityQuotaGroup[];
   error?: string | null;
+};
+
+export type AntigravityAccount = {
+  id: string;
+  email: string;
+};
+
+export type AntigravityAccountOverview = {
+  accounts: AntigravityAccount[];
+  currentEmail: string | null;
+};
+
+export type AntigravityAccountSwitchResult = {
+  account: AntigravityAccount;
+  status: 'restartRequested';
 };
 
 export type TokenExpirationStatus = {

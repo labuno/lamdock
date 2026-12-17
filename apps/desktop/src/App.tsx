@@ -17,6 +17,9 @@ import {
   IconInfo,
   IconKey,
   IconCloud,
+  IconOrbit,
+  IconArrowLeft,
+  IconChevronRight,
 } from './components/icons';
 import {
   ApiAccountConnectionEditor,
@@ -24,6 +27,7 @@ import {
   ProviderEditor,
 } from './components/provider-center';
 import { ApiAccountFlow } from './components/api-account-flow';
+import { AntigravityAccountFlow } from './components/antigravity-account-flow';
 import { ThemeToggle } from './components/theme-toggle';
 import { UIButton } from './components/ui-button';
 import { defaultAppTargetActions, switchAppToAccount, switchAppToProvider } from './lib/app-target';
@@ -32,6 +36,7 @@ import { resolveAccountProvider } from './lib/provider-models';
 import { quotaRefreshProfileIds } from './lib/quota';
 import { routeTitle as routeTitleFromModule } from './routes/types';
 import type {
+  AntigravityAccountOverview,
   CreateAccountRequest,
   CodexSession,
   OperationPlan,
@@ -46,6 +51,12 @@ import { RequestMonitor } from './routes/monitor';
 
 type AuthMode = 'oauth' | 'pat';
 type ModeAvailability = 'profile' | 'pat' | 'both';
+
+const accountTypeLabels = {
+  codex: 'Codex Account',
+  api: 'External API',
+  antigravity: 'Antigravity Account',
+} as const;
 
 const MODE_AVAILABILITY_KEY = 'lam-mode-availability';
 
@@ -214,7 +225,9 @@ export function App() {
   const selectedHandoffSession = handoffSessions.find((s) => s.id === handoffSessionId);
   const [updatePatAccount, setUpdatePatAccount] = useState<CodexAccount | null>(null);
   const [updatePatSessionJson, setUpdatePatSessionJson] = useState('');
-  const [accountType, setAccountType] = useState<'choose' | 'codex' | 'api'>('choose');
+  const [accountType, setAccountType] = useState<'choose' | keyof typeof accountTypeLabels>(
+    'choose',
+  );
   const [newPatSessionOpen, setNewPatSessionOpen] = useState(false);
   const [newPatSessionJson, setNewPatSessionJson] = useState('');
   const [profileSessionImportOpen, setProfileSessionImportOpen] = useState(false);
@@ -233,7 +246,58 @@ export function App() {
     quota: antigravityQuota,
     refreshing: refreshingAntigravity,
     load: loadAntigravity,
+    beginAccountSwitch: pauseAntigravityQuota,
+    finishAccountSwitch: resumeAntigravityQuota,
   } = useAntigravityQuota(antigravityPort, appReady);
+  const [antigravityAccountOverview, setAntigravityAccountOverview] =
+    useState<AntigravityAccountOverview | null | undefined>(() => (api.inTauri() ? null : undefined));
+  const accountReadGeneration = useRef(0);
+  const antigravitySwitchInFlight = useRef(false);
+  const [switchingAntigravity, setSwitchingAntigravity] = useState(false);
+  const [antigravitySwitchNotice, setAntigravitySwitchNotice] =
+    useState<{ kind: 'status' | 'error'; text: string } | null>(null);
+
+  const readAntigravityAccounts = useCallback(() => {
+    const generation = ++accountReadGeneration.current;
+    return api.getAntigravityAccountOverview().then(
+      (overview) => {
+        if (generation === accountReadGeneration.current) setAntigravityAccountOverview(overview);
+      },
+      () => {
+        if (generation === accountReadGeneration.current) setAntigravityAccountOverview(undefined);
+      },
+    );
+  }, []);
+
+  async function switchAntigravity(accountId: string) {
+    if (antigravitySwitchInFlight.current) return;
+    antigravitySwitchInFlight.current = true;
+    setSwitchingAntigravity(true);
+    setAntigravitySwitchNotice(null);
+    pauseAntigravityQuota();
+    try {
+      const { account } = await api.switchAntigravityAccount(accountId);
+      setAntigravitySwitchNotice({
+        kind: 'status',
+        text: `Restart requested for ${account.email}. Verify the account in Agents.`,
+      });
+    } catch (error) {
+      setAntigravitySwitchNotice({ kind: 'error', text: formatError(error) });
+    } finally {
+      await readAntigravityAccounts();
+      antigravitySwitchInFlight.current = false;
+      setSwitchingAntigravity(false);
+      resumeAntigravityQuota();
+    }
+  }
+
+  useEffect(() => {
+    if (!api.inTauri()) return;
+    void readAntigravityAccounts();
+    return () => {
+      accountReadGeneration.current += 1;
+    };
+  }, [readAntigravityAccounts]);
   const [authMode, setAuthMode] = useState<AuthMode>('oauth');
   const [modeAvailability, setModeAvailability] = useState<ModeAvailability>(readModeAvailability);
   const [createMode, setCreateMode] = useState<AuthMode>(() => defaultCreateMode(modeAvailability));
@@ -380,8 +444,12 @@ export function App() {
   }, [accounts, bindings, startAutoRefresh, stopAutoRefresh]);
 
   const handleRefreshAll = useCallback(async () => {
-    await Promise.all([refresh({ refreshQuotasNow: true }), loadAntigravity(true)]);
-  }, [refresh, loadAntigravity]);
+    await Promise.all([
+      refresh({ refreshQuotasNow: true }),
+      loadAntigravity(true),
+      readAntigravityAccounts(),
+    ]);
+  }, [refresh, loadAntigravity, readAntigravityAccounts]);
 
   const footerStatus = useMemo(() => {
     if (!status) return api.inTauri() ? 'Ready' : 'Preview';
@@ -857,9 +925,13 @@ export function App() {
             resetAccountQuota={resetAccountQuota}
             refreshingQuotaIds={refreshingQuotaIds}
             resettingQuotaIds={resettingQuotaIds}
-            antigravityQuota={antigravityQuota}
+            antigravityQuota={switchingAntigravity ? null : antigravityQuota}
+            antigravityAccountOverview={antigravityAccountOverview}
             refreshingAntigravity={refreshingAntigravity}
-            onRefreshAntigravity={() => void loadAntigravity(true)}
+            switchingAntigravity={switchingAntigravity}
+            antigravitySwitchNotice={antigravitySwitchNotice}
+            onSwitchAntigravity={switchAntigravity}
+            onRefreshAntigravity={() => void Promise.all([loadAntigravity(true), readAntigravityAccounts()])}
             onSaveAccountNote={saveAccountNote}
             onSaveAccountProxy={saveAccountProxy}
             authMode={authMode}
@@ -939,7 +1011,9 @@ export function App() {
 
       <div className="statusbarOutside">
         <div className="statusbarOutsideLeft">
-          <span className="statusbarMain">{footerStatus}</span>
+          <span className="statusbarMain" aria-live="polite">
+            {footerStatus}
+          </span>
           {selectedSession?.providerMismatch ? (
             <span className="statusHint">Provider mismatch</span>
           ) : null}
@@ -1044,54 +1118,113 @@ export function App() {
       ) : null}
 
       {modal === 'account' ? (
-        <Shell.Modal title="Add Account" close={closeModal} wide={accountType === 'api'}>
+        <Shell.Modal
+          title={accountType === 'antigravity' ? 'Add Antigravity Account' : 'Add Account'}
+          close={closeModal}
+          wide={accountType === 'api'}
+          closeIcon
+          headerLeading={
+            accountType === 'antigravity' ? (
+              <UIButton
+                type="button"
+                variant="ghost"
+                className="modalIconBtn"
+                aria-label="Choose account type"
+                title="Account types"
+                onClick={() => setAccountType('choose')}
+              >
+                <IconArrowLeft size={16} />
+              </UIButton>
+            ) : undefined
+          }
+          footer={
+            accountType === 'antigravity' ? (
+              <UIButton type="button" variant="ghost" onClick={closeModal}>
+                Cancel
+              </UIButton>
+            ) : undefined
+          }
+          footerClassName={accountType === 'antigravity' ? 'modalFoot--end' : undefined}
+        >
           {accountType === 'choose' ? (
             <>
               <p className="accountTypeIntro">Choose how you want to connect an account.</p>
               <div className="accountTypeChoices">
                 <UIButton
+                  type="button"
                   className="accountTypeChoice"
                   aria-label="Codex Account"
                   onClick={() => setAccountType('codex')}
                 >
-                  <IconKey size={24} />
-                  <strong>Codex Account</strong>
-                  <span>Sign in with Codex or import an existing login.</span>
+                  <span className="accountTypeIconBadge" aria-hidden="true">
+                    <IconKey size={19} />
+                  </span>
+                  <span className="accountTypeCopy">
+                    <strong>Codex Account</strong>
+                    <span>Sign in with Codex or import an existing login.</span>
+                  </span>
+                  <IconChevronRight size={16} className="accountTypeChevron" />
                 </UIButton>
                 <UIButton
+                  type="button"
+                  className="accountTypeChoice"
+                  aria-label={accountTypeLabels.antigravity}
+                  onClick={() => setAccountType('antigravity')}
+                >
+                  <span className="accountTypeIconBadge" aria-hidden="true">
+                    <IconOrbit size={19} />
+                  </span>
+                  <span className="accountTypeCopy">
+                    <strong>{accountTypeLabels.antigravity}</strong>
+                    <span>Sign in with Google or save your current session.</span>
+                  </span>
+                  <IconChevronRight size={16} className="accountTypeChevron" />
+                </UIButton>
+                <UIButton
+                  type="button"
                   className="accountTypeChoice"
                   aria-label="External API"
                   onClick={() => setAccountType('api')}
                 >
-                  <IconCloud size={24} />
-                  <strong>External API</strong>
-                  <span>Connect a provider with a base URL, API key and models.</span>
-                </UIButton>
-              </div>
-              <div className="modalFoot">
-                <UIButton variant="ghost" onClick={closeModal}>
-                  Cancel
+                  <span className="accountTypeIconBadge" aria-hidden="true">
+                    <IconCloud size={19} />
+                  </span>
+                  <span className="accountTypeCopy">
+                    <strong>External API</strong>
+                    <span>Connect a provider with a base URL, API key, and models.</span>
+                  </span>
+                  <IconChevronRight size={16} className="accountTypeChevron" />
                 </UIButton>
               </div>
             </>
           ) : (
             <>
-              <div className="accountTypeBranchBar">
-                <UIButton
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Choose account type"
-                  onClick={() => setAccountType('choose')}
-                >
-                  ← Account types
-                </UIButton>
-                <strong>{accountType === 'api' ? 'External API' : 'Codex Account'}</strong>
-              </div>
+              {accountType !== 'antigravity' ? (
+                <div className="accountTypeBranchBar">
+                  <UIButton
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Choose account type"
+                    onClick={() => setAccountType('choose')}
+                  >
+                    ← Account types
+                  </UIButton>
+                  <strong>{accountTypeLabels[accountType]}</strong>
+                </div>
+              ) : null}
               {accountType === 'api' ? (
                 <ApiAccountFlow
                   providers={providers}
                   onCancel={closeModal}
                   onCreated={handleApiAccountCreated}
+                />
+              ) : accountType === 'antigravity' ? (
+                <AntigravityAccountFlow
+                  onSaved={(account) => {
+                    closeModal();
+                    useAppStore.getState().setStatus(`Saved ${account.email}.`);
+                    void readAntigravityAccounts();
+                  }}
                 />
               ) : (
                 <>

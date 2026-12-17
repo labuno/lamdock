@@ -4,6 +4,21 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Mutex, OnceLock, TryLockError};
 
+mod accounts;
+mod cli;
+mod desktop;
+#[cfg(target_os = "macos")]
+mod enrollment;
+
+#[cfg(test)]
+mod account_tests;
+
+pub use accounts::{AntigravityAccount, AntigravitySwitchResult, AntigravitySwitchStatus};
+pub use desktop::{
+    authorize_antigravity_account, get_antigravity_account_overview, list_antigravity_accounts,
+    remember_current_antigravity_account, switch_antigravity_account, AntigravityAccountOverview,
+};
+
 static ANTIGRAVITY_REFRESH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static ANTIGRAVITY_PORT_CACHE: OnceLock<Mutex<Option<AntigravityPortCache>>> = OnceLock::new();
 
@@ -55,7 +70,7 @@ struct AntigravityQuotaSummary {
 #[derive(Debug)]
 struct AntigravityProcess {
     pid: u32,
-    csrf_token: String,
+    csrf_token: Option<String>,
     /// true = standalone Antigravity app, false = IDE extension
     is_standalone: bool,
 }
@@ -80,11 +95,11 @@ fn read_port_cache() -> Option<AntigravityPortCache> {
     port_cache().lock().ok().and_then(|cache| cache.clone())
 }
 
-fn store_port_cache(proc: &AntigravityProcess, port: u16, response: &AntigravityQuotaResponse) {
+fn store_port_cache(pid: u32, csrf_token: &str, port: u16, response: &AntigravityQuotaResponse) {
     if let Ok(mut cache) = port_cache().lock() {
         *cache = Some(AntigravityPortCache {
-            pid: proc.pid,
-            csrf_token: proc.csrf_token.clone(),
+            pid,
+            csrf_token: csrf_token.to_owned(),
             port,
             response: response.clone(),
         });
@@ -103,25 +118,50 @@ fn cache_matches(
     cache: &AntigravityPortCache,
 ) -> bool {
     configured_port.is_none_or(|port| cache.port == port)
-        && processes
-            .iter()
-            .any(|proc| proc.pid == cache.pid && proc.csrf_token == cache.csrf_token)
+        && processes.iter().any(|proc| {
+            proc.pid == cache.pid && proc.csrf_token.as_deref() == Some(cache.csrf_token.as_str())
+        })
 }
 
-fn extract_arg_value(cmd: &str, arg: &str) -> Option<String> {
-    let parts: Vec<&str> = cmd.split_whitespace().collect();
-    for i in 0..parts.len() {
-        if parts[i] == arg && i + 1 < parts.len() {
-            return Some(parts[i + 1].to_string());
+fn extract_arg_value<'a>(cmd: &'a str, arg: &str) -> Option<&'a str> {
+    let mut parts = cmd.split_whitespace();
+    while let Some(part) = parts.next() {
+        if part == arg {
+            return parts.next().filter(|value| !value.starts_with("--"));
         }
-        if parts[i].starts_with(arg) && parts[i].contains('=') {
-            let subparts: Vec<&str> = parts[i].split('=').collect();
-            if subparts.len() > 1 {
-                return Some(subparts[1].to_string());
-            }
+        if let Some((_, value)) = part.split_once('=').filter(|(key, _)| *key == arg) {
+            return (!value.is_empty()).then_some(value);
         }
     }
     None
+}
+
+fn parse_antigravity_process(line: &str) -> Option<AntigravityProcess> {
+    let (pid, cmd) = line.trim().split_once(char::is_whitespace)?;
+    let pid = pid.parse().ok()?;
+    let cmd = cmd.trim_start();
+    let executable = cmd.split_once(" --").map_or(cmd, |(path, _)| path);
+    let executable = executable.to_ascii_lowercase();
+    let name = Path::new(&executable).file_name()?.to_str()?;
+    if name != "language_server" && !name.starts_with("language_server_") {
+        return None;
+    }
+
+    let bundle = executable
+        .rsplit_once("/contents/")
+        .and_then(|(path, _)| Path::new(path).file_name()?.to_str());
+    let is_standalone = match (bundle, extract_arg_value(cmd, "--app_data_dir")) {
+        (Some("antigravity.app"), _) => true,
+        (Some("antigravity ide.app"), _) => false,
+        (_, Some("antigravity")) => true,
+        (_, Some("antigravity-ide")) => false,
+        _ => return None,
+    };
+    Some(AntigravityProcess {
+        pid,
+        csrf_token: extract_arg_value(cmd, "--csrf_token").map(str::to_owned),
+        is_standalone,
+    })
 }
 
 fn find_antigravity_processes() -> Result<Vec<AntigravityProcess>, AppError> {
@@ -136,53 +176,10 @@ fn find_antigravity_processes() -> Result<Vec<AntigravityProcess>, AppError> {
         return Err(AppError::new("PROCESS_SCAN_FAILED", "ps command failed"));
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut processes = Vec::new();
-    for line in stdout.lines() {
-        let parts: Vec<&str> = line.trim().splitn(2, char::is_whitespace).collect();
-        if parts.len() < 2 {
-            continue;
-        }
-
-        let pid: u32 = match parts[0].trim().parse() {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
-
-        let cmd = parts[1].trim();
-
-        // Must contain a csrf_token argument to be a usable language server
-        let token = match extract_arg_value(cmd, "--csrf_token") {
-            Some(t) => t,
-            None => continue,
-        };
-
-        // Check if this is an Antigravity-related language server process
-        let lower_cmd = cmd.to_lowercase();
-        let is_language_server =
-            lower_cmd.contains("language_server") || lower_cmd.contains("language_server_macos");
-
-        if !is_language_server {
-            continue;
-        }
-
-        // Determine if it's the standalone app or IDE extension
-        let is_standalone = cmd.contains("--standalone")
-            || lower_cmd.contains("/antigravity.app/")
-            || (cmd.contains("--app_data_dir")
-                && cmd.contains("--app_data_dir antigravity ")
-                && !cmd.contains("--app_data_dir antigravity-ide"));
-
-        if !processes.iter().any(|p: &AntigravityProcess| p.pid == pid) {
-            processes.push(AntigravityProcess {
-                pid,
-                csrf_token: token,
-                is_standalone,
-            });
-        }
-    }
-
-    // Sort: standalone processes first (preferred), then IDE extensions
+    let mut processes: Vec<_> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(parse_antigravity_process)
+        .collect();
     processes.sort_by_key(|process| std::cmp::Reverse(process.is_standalone));
 
     if processes.is_empty() {
@@ -529,22 +526,46 @@ fn acquire_refresh(lock: &Mutex<()>) -> Result<(std::sync::MutexGuard<'_, ()>, b
     }
 }
 
+fn unavailable_quota(error: String) -> AntigravityQuotaResponse {
+    AntigravityQuotaResponse {
+        ok: false,
+        models: Vec::new(),
+        description: None,
+        groups: Vec::new(),
+        error: Some(error),
+    }
+}
+
 pub fn get_live_antigravity_quota(home_root: &Path) -> Result<AntigravityQuotaResponse, AppError> {
     let (_refresh_guard, waited) = acquire_refresh(refresh_lock())?;
     let configured_port = antigravity_port(home_root);
-    let processes = match find_antigravity_processes() {
-        Ok(processes) => processes,
-        Err(err) => {
-            clear_port_cache();
-            return Ok(AntigravityQuotaResponse {
-                ok: false,
-                models: Vec::new(),
-                description: None,
-                groups: Vec::new(),
-                error: Some(format!("Failed to find process: {}", err.message)),
-            });
-        }
+    let mut error = match get_local_quota(configured_port, waited) {
+        Ok(response) => return Ok(response),
+        Err(error) => error,
     };
+    clear_port_cache();
+    if configured_port.is_none() && error.code != "PROCESS_SCAN_FAILED" {
+        match cli::get_quota() {
+            Ok(response) => return Ok(response),
+            Err(hint) => {
+                error.message.push(' ');
+                error.message.push_str(hint);
+            }
+        }
+    }
+    Ok(unavailable_quota(error.message))
+}
+
+fn get_local_quota(
+    configured_port: Option<u16>,
+    waited: bool,
+) -> Result<AntigravityQuotaResponse, AppError> {
+    let processes = find_antigravity_processes().map_err(|error| {
+        AppError::new(
+            &error.code,
+            format!("Failed to find process: {}", error.message),
+        )
+    })?;
 
     if waited {
         if let Some(cache) =
@@ -554,8 +575,25 @@ pub fn get_live_antigravity_quota(home_root: &Path) -> Result<AntigravityQuotaRe
         }
     }
 
+    if processes.iter().all(|proc| proc.csrf_token.is_none()) {
+        return Err(AppError::new(
+            "ANTIGRAVITY_AUTH_UNAVAILABLE",
+            "Antigravity is running, but LamDock could not find the authentication details needed for its local quota connection. Open Antigravity IDE and retry.",
+        ));
+    }
+
+    query_processes_for_quota(&processes, configured_port)
+}
+
+fn query_processes_for_quota(
+    processes: &[AntigravityProcess],
+    configured_port: Option<u16>,
+) -> Result<AntigravityQuotaResponse, AppError> {
     let mut last_err = None;
     for proc in processes {
+        let Some(csrf_token) = proc.csrf_token.as_deref() else {
+            continue;
+        };
         let ports = match quota_candidate_ports(configured_port, proc.pid) {
             Ok(ports) => ports,
             Err(error) => {
@@ -563,27 +601,21 @@ pub fn get_live_antigravity_quota(home_root: &Path) -> Result<AntigravityQuotaRe
                 continue;
             }
         };
-        if let Some((port, response)) =
-            query_ports_for_quota(&ports, &proc.csrf_token, &mut last_err)
-        {
-            store_port_cache(&proc, port, &response);
+        if let Some((port, response)) = query_ports_for_quota(&ports, csrf_token, &mut last_err) {
+            store_port_cache(proc.pid, csrf_token, port, &response);
             return Ok(response);
         }
     }
 
-    clear_port_cache();
-    Ok(AntigravityQuotaResponse {
-        ok: false,
-        models: Vec::new(),
-        description: None,
-        groups: Vec::new(),
-        error: Some(format!(
+    Err(AppError::new(
+        "ANTIGRAVITY_QUOTA_QUERY_FAILED",
+        format!(
             "Could not read Antigravity quota. Open Antigravity and refresh again. {}",
             last_err
                 .map(|e| e.message)
                 .unwrap_or_else(|| "No listening ports found.".to_string())
-        )),
-    })
+        ),
+    ))
 }
 
 #[cfg(test)]
@@ -635,7 +667,7 @@ mod tests {
     fn automatic_mode_cache_tracks_process_identity_instead_of_a_manual_port() {
         let proc = AntigravityProcess {
             pid: 42,
-            csrf_token: "token".into(),
+            csrf_token: Some("token".into()),
             is_standalone: true,
         };
         let cache = AntigravityPortCache {
@@ -722,7 +754,7 @@ mod tests {
     fn antigravity_cache_matches_pid_token_and_configured_port() {
         let proc = AntigravityProcess {
             pid: 42,
-            csrf_token: "token-a".to_string(),
+            csrf_token: Some("token-a".to_string()),
             is_standalone: true,
         };
         let cache = AntigravityPortCache {
@@ -745,12 +777,12 @@ mod tests {
         };
         let wrong_pid = AntigravityProcess {
             pid: 43,
-            csrf_token: "token-a".to_string(),
+            csrf_token: Some("token-a".to_string()),
             is_standalone: true,
         };
         let wrong_token = AntigravityProcess {
             pid: 42,
-            csrf_token: "token-b".to_string(),
+            csrf_token: Some("token-b".to_string()),
             is_standalone: true,
         };
 
@@ -760,7 +792,7 @@ mod tests {
             cache_matches(
                 &[AntigravityProcess {
                     pid: 42,
-                    csrf_token: "token-a".to_string(),
+                    csrf_token: Some("token-a".to_string()),
                     is_standalone: true,
                 }],
                 Some(57363),

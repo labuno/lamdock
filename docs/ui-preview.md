@@ -37,12 +37,12 @@
 - 帐号卡片在 1440px 宽下约从 401px 收紧至 332px；重置次数和到期日移到信息块，标题保持单行。
 - Providers 使用可搜索列表与右侧选中项详情；协议、模型、认证引用、绑定和操作来自现有数据。
 - Antigravity 默认自动发现语言服务监听端口；设置中的端口为可选覆盖项，清空后恢复自动。
-- Handoff 的两列选择框可收缩，长标题最多显示三行；main → luna002 的超长摘要无横向溢出，底部按钮完整可见。
+- Handoff 的两列选择框可收缩，长标题最多显示三行；main → example 的超长摘要无横向溢出，底部按钮完整可见。
 - [Providers 浅色](../output/ui-preview/providers-light.png)、[深色](../output/ui-preview/providers-dark.png)、[长标题 Handoff](../output/ui-preview/handoff-long-title.png)。
 - 验证：282 项前端测试、49 项 Node、570 项 Rust（另 1 项忽略）；lint/build/Clippy/fmt/UI smoke 通过。
 - 本机 Antigravity 未配置端口的实际查询成功：7 个模型、2 个额度分组；未输出令牌或凭证。
 - 修改文件通过 Prettier；仓库原有其他文件的格式问题未在本轮扩大处理。
-- 已更新本机应用并成功启动；main → luna002 的真实 Handoff 预览与按钮已通过 GUI 检查，未执行会话转移。首版旧安装包说明已由本节替代。
+- 已更新本机应用并成功启动；main → example 的真实 Handoff 预览与按钮已通过 GUI 检查，未执行会话转移。首版旧安装包说明已由本节替代。
 
 - 底部导航采用统一彩色圆角 SVG 图标与一体底座；Sessions 表格采用紧凑列与保护状态标记，保留实际清理规则。
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatAntigravityBucketLabel, groupAntigravityModels } from './antigravity';
+import {
+  averageAntigravityPrimaryRemaining,
+  formatAntigravityBucketLabel,
+  formatCompactAntigravityCountdown,
+  groupAntigravityModels,
+  quotaBucketUsedPercent,
+  summarizeAntigravityPools,
+} from './antigravity';
 import type { AntigravityQuotaResponse } from './types';
 
 const quota: AntigravityQuotaResponse = {
@@ -59,5 +66,99 @@ describe('formatAntigravityBucketLabel', () => {
     expect(formatAntigravityBucketLabel('Weekly Limit')).toBe('weekly');
     expect(formatAntigravityBucketLabel('weekly')).toBe('weekly');
     expect(formatAntigravityBucketLabel('Custom Bucket')).toBe('Custom Bucket');
+  });
+});
+
+describe('summarizeAntigravityPools', () => {
+  it.each([
+    [0, 0.9, false],
+    [0.9, 0, false],
+    [0.9, 0.8, true],
+    [null, null, false],
+    [0.9, null, true],
+  ])('reports pool availability for 5h=%s and weekly=%s', (fiveHour, weekly, available) => {
+    const [pool] = summarizeAntigravityPools({
+      ok: true,
+      models: [],
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            { displayName: '5h', window: '5h', remainingFraction: fiveHour },
+            { displayName: 'Weekly', window: 'weekly', remainingFraction: weekly },
+          ],
+        },
+      ],
+    });
+    expect(pool.hasAvailableQuota).toBe(available);
+  });
+
+  it('ignores disabled limit windows when reporting available quota', () => {
+    const [pool] = summarizeAntigravityPools({
+      ok: true,
+      models: [],
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            { displayName: '5h', window: '5h', remainingFraction: 0.8 },
+            { displayName: 'Weekly', window: 'weekly', remainingFraction: 0, disabled: true },
+          ],
+        },
+      ],
+    });
+    expect(pool.windows.map((window) => window.label)).toEqual(['5h']);
+    expect(pool.hasAvailableQuota).toBe(true);
+  });
+
+  it('does not assign another model group quota to unmatched models', () => {
+    const groups = groupAntigravityModels(quota);
+    expect(groups[groups.length - 1].group.buckets).toEqual([]);
+    const pools = summarizeAntigravityPools(quota);
+    const unmatched = pools[pools.length - 1];
+    expect(unmatched.displayName).toBe('Unknown Preview');
+    expect(unmatched.primary?.remainingPercent).toBe(50);
+    expect(unmatched.hasAvailableQuota).toBe(true);
+  });
+
+  it('clamps quota percentages and treats non-finite readings as unknown', () => {
+    const bucket = { displayName: '5h' };
+    expect(quotaBucketUsedPercent({ ...bucket, remainingFraction: 1.2 })).toBe(0);
+    expect(quotaBucketUsedPercent({ ...bucket, remainingFraction: -0.2 })).toBe(100);
+    expect(quotaBucketUsedPercent({ ...bucket, remainingFraction: NaN })).toBeNull();
+  });
+
+  it('orders five-hour before weekly windows and computes average primary remaining', () => {
+    const pools = summarizeAntigravityPools({
+      ok: true,
+      models: [{ label: 'Gemini Flash', remainingFraction: 0.9 }],
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            { displayName: 'Weekly Limit', window: 'weekly', remainingFraction: 0.94 },
+            { displayName: '5h', window: '5h', remainingFraction: 1 },
+          ],
+        },
+        {
+          displayName: 'Claude and GPT models',
+          buckets: [
+            { displayName: 'Weekly Limit', window: 'weekly', remainingFraction: 0.6 },
+            { displayName: 'Five Hour Limit', window: '5h', remainingFraction: 0.5 },
+          ],
+        },
+      ],
+    });
+
+    expect(pools).toHaveLength(2);
+    expect(pools[0].shortName).toBe('Gemini');
+    expect(pools[0].windows.map((win) => win.label)).toEqual(['5h', 'weekly']);
+    expect(pools[1].shortName).toBe('Claude/GPT');
+    expect(averageAntigravityPrimaryRemaining(pools)).toBe(75);
+  });
+
+  it('formats compact countdown strings cleanly', () => {
+    expect(formatCompactAntigravityCountdown(null)).toBe('No reset');
+    expect(formatCompactAntigravityCountdown('2020-01-01T00:00:00Z')).toBe('Ready');
   });
 });

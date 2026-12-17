@@ -77,6 +77,7 @@ fn request() -> RelayResumeRequest {
         cwd: None,
         diverged_strategy: None,
         confirm_compatibility_loss: false,
+        summarize_unsupported_history: false,
         target_model: None,
     }
 }
@@ -127,4 +128,61 @@ fn provider_mismatch_text_history_copies_and_resumes_through_launcher() {
         result.resume.command
     );
     assert!(result.resume.command.contains(" resume relay-sid"));
+}
+
+#[test]
+fn native_and_http_accounts_check_compatibility_in_both_directions() {
+    for http_is_target in [true, false] {
+        let home = tempfile::tempdir().unwrap();
+        let main = home.path().join(".codex");
+        fs::create_dir_all(&main).unwrap();
+        fs::write(main.join("config.toml"), "model = \"gpt-5\"\n").unwrap();
+        add_api_account(home.path(), "external", "external");
+        let external = home.path().join(".codex-external");
+        let (source, target, from, to) = if http_is_target {
+            (&main, &external, "main", "external")
+        } else {
+            (&external, &main, "external", "main")
+        };
+        let source_path = source.join("sessions/2026/07/14/relay.jsonl");
+        let target_path = target.join("sessions/2026/07/14/relay.jsonl");
+        fs::create_dir_all(source_path.parent().unwrap()).unwrap();
+        let text_history = concat!(
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"relay-sid\",\"cwd\":\"/tmp\"}}\n",
+            "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Carry this context\"}]}}\n"
+        );
+        let encrypted = "{\"type\":\"response_item\",\"payload\":{\"type\":\"reasoning\",\"encrypted_content\":\"opaque-reasoning\"}}\n";
+        let body = format!("{text_history}{encrypted}");
+        fs::write(&source_path, &body).unwrap();
+        let mut relay = request();
+        relay.from_profile_id = from.into();
+        relay.to_profile_id = to.into();
+
+        assert_eq!(
+            relay_resume_session(home.path(), &relay).unwrap_err().code,
+            "RELAY_COMPATIBILITY_BLOCKED"
+        );
+        assert!(!target_path.exists());
+        let mut summary = serde_json::to_value(&relay).unwrap();
+        summary["summarizeUnsupportedHistory"] = serde_json::Value::Bool(true);
+        let resume =
+            relay_resume_session(home.path(), &serde_json::from_value(summary).unwrap()).unwrap();
+        assert_eq!(resume.action, "started_summary");
+        assert!(resume.resume.command.contains("CODEX_HOME="));
+        assert!(!resume.resume.command.contains(" resume relay-sid"));
+        let material = fs::read_to_string(resume.handoff_path.unwrap()).unwrap();
+        assert!(material.contains("Carry this context"));
+        assert!(!material.contains("opaque-reasoning"));
+        assert!(!target_path.exists());
+        assert_eq!(fs::read_to_string(&source_path).unwrap(), body);
+
+        fs::write(&source_path, text_history).unwrap();
+        let direct = relay_resume_session(home.path(), &relay).unwrap();
+        assert_eq!(direct.action, "copied");
+        assert_eq!(
+            direct.compatibility.unwrap().disposition.to_string(),
+            "compatible"
+        );
+        assert!(direct.resume.command.contains(" resume relay-sid"));
+    }
 }

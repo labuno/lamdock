@@ -869,8 +869,146 @@ p {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.antigravityGroupCard {
+.antigravityGroupCard,
+.antigravityAccountCard {
   cursor: default;
+}
+.antigravityAccountsGrid .antigravitySavedCard {
+  align-self: start;
+  height: auto;
+}
+.antigravitySavedCard .cardMeta {
+  white-space: normal;
+}
+.badge--antigravityPlan {
+  background: color-mix(in srgb, var(--purple) 15%, var(--surface2));
+  border-color: color-mix(in srgb, var(--purple) 28%, var(--line));
+  color: var(--purple);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.antigravityPools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 2px;
+}
+.antigravityPool {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.antigravityPool + .antigravityPool {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.antigravityPoolHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.antigravityPoolTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.antigravityPoolTitle h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.antigravityPoolDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--accent);
+}
+.antigravityPoolDot--gemini {
+  background: var(--purple);
+}
+.antigravityPoolDot--claude {
+  background: var(--amber);
+}
+.antigravityPoolCount {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.antigravityPoolWindows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.antigravityPoolWindows--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.antigravityPoolWindow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.antigravityPoolWindowHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.antigravityPoolWindowHead span {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.antigravityPoolWindowHead strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--text);
+}
+.antigravityPoolPct--good {
+  color: var(--green);
+}
+.antigravityPoolPct--warn {
+  color: var(--amber);
+}
+.antigravityPoolPct--danger {
+  color: var(--danger);
+}
+.antigravityPoolPct--empty {
+  color: var(--muted);
+}
+.antigravityPoolReset {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.antigravityPoolModels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 1px;
+}
+.antigravityPoolModelChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.35;
 }
 .antigravityGroupDescription {
   color: var(--muted);
@@ -3033,12 +3171,29 @@ html[data-tray-popover='1'] #root {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  padding: 16px 18px;
+  padding: 15px 18px;
   border-bottom: 1px solid var(--line);
 }
+.modalHeadLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .modalHead h2 {
-  font-size: 18px;
+  margin: 0;
+  font-size: 17px;
   font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.modalIconBtn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--muted);
 }
 .modalBody {
   padding: 18px;
@@ -3192,8 +3347,11 @@ html[data-tray-popover='1'] #root {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 18px;
+  padding: 12px 18px;
   border-top: 1px solid var(--line);
+}
+.modalFoot--end {
+  justify-content: flex-end;
 }
 .modalFootPrimary {
   display: flex;
@@ -3699,7 +3857,7 @@ pre {
   border-radius: 0 !important;
   box-shadow: none !important;
   background: transparent !important;
-  margin: -20px -24px -120px !important;
+  margin: 0 -24px -120px !important;
 }
 
 .settingsLayout {

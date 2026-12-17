@@ -38,6 +38,15 @@
 .trayPopoverPanel .trayPopoverHead {
   padding: 15px 13px 12px;
   align-items: flex-start;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.trayPopoverPanel .trayPopoverHead:active {
+  cursor: grabbing;
+}
+.trayPopoverPanel .trayPopoverHeadActions button {
+  cursor: pointer;
 }
 .trayPopoverPanel .trayBrand {
   gap: 9px;
@@ -313,6 +322,90 @@
   margin: 3px 0 0 14px;
   font-size: 10px;
   color: var(--text-muted);
+}
+.trayPopoverPanel .trayAgyActivePill {
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #139e72;
+  background: #51d19a14;
+  border: 1px solid #74d9b555;
+}
+.trayPopoverPanel[data-theme='dark'] .trayAgyActivePill {
+  color: #6ee7b7;
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.28);
+}
+.trayPopoverPanel .trayAgyPools {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--head-border);
+}
+.trayPopoverPanel .trayAgyPoolRow {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+.trayPopoverPanel .trayAgyPoolRow--single {
+  grid-template-columns: 74px minmax(0, 1fr);
+}
+.trayPopoverPanel .trayAgyPoolLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding-top: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.trayPopoverPanel .trayAgyPoolLabel span:not(.trayAgyPoolDot) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trayPopoverPanel .trayAgyPoolDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: #3b82f6;
+}
+.trayPopoverPanel .trayAgyPoolDot--gemini {
+  background: #7c3aed;
+}
+.trayPopoverPanel .trayAgyPoolDot--claude {
+  background: #d97706;
+}
+.trayPopoverPanel .trayAgyPoolMetric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.trayPopoverPanel .trayAgyPoolMetricHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 9px;
+  color: var(--text-muted);
+}
+.trayPopoverPanel .trayAgyPoolMetricHead strong {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.trayPopoverPanel .trayAgyPoolReset {
+  font-size: 8px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .trayPopoverPanel .trayPopoverFoot {
   padding: 9px 12px;

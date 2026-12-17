@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -12,12 +14,22 @@ on:
         default: ''
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build-dmg:
     name: Build macOS DMG (Apple Silicon)
-    runs-on: macos-14
+    runs-on: macos-15
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
 
     steps:
       - name: Checkout repository
@@ -46,6 +58,7 @@ jobs:
           npm ci
 
       - name: Verify source and release versions
+        id: version
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: node apps/desktop/scripts/verify-release-version.mjs
@@ -98,7 +111,7 @@ jobs:
             release-artifacts/*.dmg
             release-artifacts/*.dmg.sha256
           draft: false
-          prerelease: false
+          prerelease: ${{ needs.build-dmg.outputs.prerelease == 'true' }}
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,17 +1,18 @@
-import { useState, useEffect, useId, useMemo, useRef } from 'react';
+import { useState, useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
 import { sessionDisplayName } from '../lib/format';
 import {
   countAccountsWithAvailableQuota,
   countAccountsWithQuotaData,
+  quotaColorState,
   resetCreditDisplay,
   quotaDisplayWindows,
 } from '../lib/quota';
+import { formatResetAt } from '../lib/reset';
 import { authModeLabel, codexAppSwitchBlocker } from '../lib/auth';
 import { appTargetLabel } from '../lib/app-target';
 import {
-  groupAntigravityModels,
-  quotaBucketUsedPercent,
-  quotaBucketVariant,
+  formatCompactAntigravityCountdown,
+  summarizeAntigravityPools,
 } from '../lib/antigravity';
 import type {
   AccountNoteUpdate,
@@ -27,6 +28,8 @@ import type {
   HealthCheck,
   ProviderProfileViewV2,
   UsageQuotaSnapshot,
+  AntigravityAccount,
+  AntigravityAccountOverview,
   AntigravityQuotaResponse,
   TokenExpirationStatus,
   TerminalTarget,
@@ -96,17 +99,22 @@ export function AntigravityModels({
   quota,
   refreshing,
   onRefresh,
+  accountEmail,
 }: {
   quota: AntigravityQuotaResponse | null;
   refreshing: boolean;
   onRefresh: () => void;
+  accountEmail?: string | null;
 }) {
-  if (!quota) {
-    return <div className="emptyBox">Loading Antigravity status...</div>;
+  if (!quota || (accountEmail && quota.cachedAt !== undefined)) {
+    return antigravityQuotaStatus(
+      accountEmail,
+      <div className="emptyBox">Loading Antigravity status...</div>,
+    );
   }
 
   if (!quota.ok) {
-    return (
+    return antigravityQuotaStatus(accountEmail,
       <div className="panel pagePanel" style={{ padding: '40px 24px', textAlign: 'center' }}>
         <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔌</div>
         <h3 style={{ fontSize: '18px', margin: '0 0 8px 0', fontWeight: 600 }}>
@@ -128,145 +136,180 @@ export function AntigravityModels({
     );
   }
 
-  const groups = quota.groups ?? [];
-  if (groups.length === 0 && quota.models.length === 0) {
-    return <div className="emptyBox">No Antigravity models found.</div>;
-  }
-
-  if (groups.length > 0) {
-    const groupedModels = groupAntigravityModels(quota);
-    return (
-      <section className="overviewAccountsPanel">
-        <div className="panelHead">
-          <h3 className="sectionTitle">Antigravity</h3>
-          <UIButton variant="default" size="sm" onClick={onRefresh} disabled={refreshing}>
-            {refreshing ? 'Refreshing...' : 'Refresh'}
-          </UIButton>
-        </div>
-
-        <div className="cardGrid accountCardGrid">
-          {groupedModels.map(({ group, models }) => (
-            <article className="card accountCard antigravityGroupCard" key={group.displayName}>
-              <div className="cardHead">
-                <div className="cardTitleRow">
-                  <h3>{group.displayName}</h3>
-                </div>
-              </div>
-
-              <div className="accountQuota">
-                {[...group.buckets]
-                  .sort((a, b) => {
-                    const aIs5h =
-                      a.displayName.toLowerCase().includes('five') ||
-                      a.displayName.toLowerCase().includes('5h');
-                    const bIs5h =
-                      b.displayName.toLowerCase().includes('five') ||
-                      b.displayName.toLowerCase().includes('5h');
-                    if (aIs5h && !bIs5h) return -1;
-                    if (!aIs5h && bIs5h) return 1;
-                    return 0;
-                  })
-                  .map((bucket) => (
-                    <QuotaWindow
-                      key={bucket.bucketId ?? bucket.displayName}
-                      label={bucket.displayName}
-                      usedPercent={quotaBucketUsedPercent(bucket)}
-                      resetAt={bucket.resetTime}
-                      variant={quotaBucketVariant(bucket)}
-                      isAntigravity
-                    />
-                  ))}
-              </div>
-              {models.length > 0 ? (
-                <div className="antigravityModelSection">
-                  <div className="antigravityModelSectionHeader">
-                    <span>Models in this group</span>
-                  </div>
-                  <div className="antigravityModelGrid" aria-label={`${group.displayName} models`}>
-                    {models.map((model) => (
-                      <div
-                        className={`antigravityModelTile ${getModelTileClass(model.label)}`}
-                        key={model.label}
-                      >
-                        <strong>{model.label}</strong>
-                        <span>Shares group limits</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-            </article>
-          ))}
-        </div>
-      </section>
+  const cached = quota.cachedAt !== undefined;
+  const pools = summarizeAntigravityPools(quota);
+  if (pools.length === 0) {
+    return antigravityQuotaStatus(
+      accountEmail,
+      <div className="emptyBox">No Antigravity models found.</div>,
     );
   }
 
-  return (
-    <section className="overviewAccountsPanel">
-      <div className="panelHead">
-        <h3 className="sectionTitle">Antigravity</h3>
-        <UIButton variant="default" size="sm" onClick={onRefresh} disabled={refreshing}>
-          {refreshing ? 'Refreshing...' : 'Refresh'}
+  const modelCount = quota.models.length;
+  const usablePools = pools.filter((pool) => pool.hasAvailableQuota).length;
+  const metaParts = [
+    `${pools.length} quota pool${pools.length === 1 ? '' : 's'}`,
+    modelCount > 0 ? `${modelCount} model${modelCount === 1 ? '' : 's'}` : null,
+    `${usablePools}/${pools.length} usable`,
+  ].filter(Boolean);
+  const metaText = metaParts.join(' · ');
+
+  const card = (
+    <article
+      className={`card accountCard antigravityAccountCard${cached ? '' : ' accountCard--active'}`}
+      aria-label={accountEmail ?? 'Antigravity account'}
+    >
+      <div className="cardHead">
+        <div className="cardTitleRow">
+          <h3>{accountEmail || 'Antigravity'}</h3>
+        </div>
+        <div className="cardHeadActions">
+          <UIButton
+            variant="icon"
+            size="sm"
+            className={`iconCircleBtn ${refreshing ? 'isSpinning' : ''}`}
+            title="Refresh Antigravity quota"
+            aria-label="Refresh Antigravity quota"
+            disabled={refreshing}
+            onClick={onRefresh}
+          >
+            ↻
+          </UIButton>
+        </div>
+      </div>
+
+      <div className="cardTagsRow">
+        <span className="badge badge--antigravityPlan">ANTIGRAVITY</span>
+        {!cached && (
+          <span className="accountActiveBadge" aria-label="Active Antigravity account">
+            Active
+          </span>
+        )}
+        <span className="badge badge--authMode">{cached ? 'Cached' : 'Live'}</span>
+      </div>
+
+      <div className="accountIdentityBlock">
+        <p className="cardPath mono">Local Antigravity session</p>
+        <p className="cardMeta" title={metaText}>
+          {metaText}
+        </p>
+      </div>
+
+      <div className="antigravityPools">
+        {pools.map((pool) => (
+          <div className="antigravityPool" key={pool.id}>
+            <div className="antigravityPoolHead">
+              <span className="antigravityPoolTitle">
+                <span
+                  className={`antigravityPoolDot antigravityPoolDot--${pool.tone}`}
+                  aria-hidden="true"
+                />
+                <h4>{pool.displayName}</h4>
+              </span>
+              {pool.models.length > 0 ? (
+                <span className="antigravityPoolCount">
+                  {pool.models.length} model{pool.models.length === 1 ? '' : 's'}
+                </span>
+              ) : null}
+            </div>
+
+            <div
+              className={`antigravityPoolWindows ${pool.windows.length === 1 ? 'antigravityPoolWindows--single' : ''}`}
+            >
+              {pool.windows.map((win) => {
+                const hasData = win.usedPercent !== null;
+                const state = quotaColorState(win.usedPercent);
+                const fillWidth =
+                  hasData && state !== 'empty' ? Math.max(4, win.remainingPercent ?? 0) : 0;
+                const pctLabel =
+                  win.remainingPercent === null ? 'N/A' : `${win.remainingPercent}%`;
+                const resetCompact = hasData
+                  ? formatCompactAntigravityCountdown(win.resetAt)
+                  : 'No data';
+                const absoluteReset = formatResetAt(win.resetAt, win.variant);
+
+                return (
+                  <div className="antigravityPoolWindow" key={win.key}>
+                    <div className="antigravityPoolWindowHead">
+                      <span>
+                        {win.label}
+                        {win.originalLabel && win.originalLabel !== win.label ? (
+                          <span style={{ display: 'none' }}>{win.originalLabel}</span>
+                        ) : null}
+                      </span>
+                      <strong className={`antigravityPoolPct--${state}`}>{pctLabel}</strong>
+                    </div>
+                    <div
+                      className={`quotaBar quotaBar--${win.variant} quotaBar--${state}`}
+                      data-quota-state={state}
+                    >
+                      <i style={{ width: `${fillWidth}%` }} />
+                    </div>
+                    <div
+                      className="antigravityPoolReset"
+                      title={
+                        absoluteReset !== 'unknown' ? `Reset time: ${absoluteReset}` : undefined
+                      }
+                    >
+                      {resetCompact}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {pool.models.length > 0 ? (
+              <div className="antigravityPoolModels" aria-label={`${pool.displayName} models`}>
+                {pool.models.map((model) => (
+                  <span
+                    className={`antigravityPoolModelChip ${getModelTileClass(model.label)}`}
+                    key={model.label}
+                  >
+                    {model.label}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+
+      <div className="accountActions">
+        <UIButton
+          variant="default"
+          size="sm"
+          className="accountActionBtn accountActionBtn--secondary"
+          onClick={onRefresh}
+          disabled={refreshing}
+        >
+          {refreshing ? 'Refreshing...' : 'Refresh Quota'}
         </UIButton>
       </div>
-      <div className="cardGrid accountCardGrid">
-        {quota.models.map((model) => {
-          const remainingFraction = model.remainingFraction ?? null;
-          const remainingPercent =
-            remainingFraction !== null ? Math.round(remainingFraction * 100) : null;
-          const isDepleted = remainingPercent === 0;
-
-          // For the progress bar/quota window, we map usedPercent = 100 - remainingPercent
-          const usedPercent = remainingPercent !== null ? 100 - remainingPercent : null;
-
-          return (
-            <article className="card accountCard" key={model.label}>
-              <div className="cardHead">
-                <div className="cardTitleRow">
-                  <span
-                    className="trayAccountStatusDot"
-                    style={{
-                      display: 'inline-block',
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '50%',
-                      marginRight: '8px',
-                      backgroundColor: isDepleted ? '#ef4444' : '#22c55e',
-                      boxShadow: isDepleted
-                        ? '0 0 4px rgba(239, 68, 68, 0.5)'
-                        : '0 0 4px rgba(34, 197, 94, 0.5)',
-                    }}
-                  />
-                  <h3>{model.label}</h3>
-                  {isDepleted && (
-                    <span
-                      style={{ fontSize: '12px', marginLeft: '6px' }}
-                      title="Quota depleted"
-                      role="img"
-                      aria-label="warning"
-                    >
-                      ⚠️
-                    </span>
-                  )}
-                </div>
-              </div>
-              <p className="cardPath mono">Local language server model</p>
-              <p className="cardMeta">Connect API model</p>
-              <div className="accountQuota">
-                <QuotaWindow
-                  label="Remaining Quota"
-                  usedPercent={usedPercent}
-                  resetAt={model.resetTime}
-                  variant="session"
-                  isAntigravity
-                />
-              </div>
-            </article>
-          );
-        })}
+    </article>
+  );
+  if (accountEmail) return card;
+  return (
+    <section className="overviewAccountsPanel">
+      <div className="activeSessionBanner">
+        <span>{cached ? 'Last session' : 'Active account'}</span>
+        <strong>Antigravity</strong>
+        <em className="mono">{metaText}</em>
       </div>
+      <div className="cardGrid accountCardGrid">{card}</div>
     </section>
+  );
+}
+
+function antigravityQuotaStatus(email: string | null | undefined, status: ReactNode) {
+  if (!email) return status;
+  return (
+    <article className="card accountCard antigravityAccountCard accountCard--active" aria-label={email}>
+      <h3>{email}</h3>
+      <div className="cardTagsRow">
+        <span className="accountActiveBadge">Active</span>
+      </div>
+      {status}
+    </article>
   );
 }
 
@@ -293,7 +336,11 @@ export function Overview({
   refreshingQuotaIds,
   resettingQuotaIds = [],
   antigravityQuota,
+  antigravityAccountOverview,
   refreshingAntigravity,
+  switchingAntigravity,
+  antigravitySwitchNotice,
+  onSwitchAntigravity,
   onRefreshAntigravity,
   onSaveAccountNote,
   onSaveAccountProxy,
@@ -323,7 +370,11 @@ export function Overview({
   refreshingQuotaIds: string[];
   resettingQuotaIds?: string[];
   antigravityQuota: AntigravityQuotaResponse | null;
+  antigravityAccountOverview?: AntigravityAccountOverview | null;
   refreshingAntigravity: boolean;
+  switchingAntigravity?: boolean;
+  antigravitySwitchNotice?: { kind: 'status' | 'error'; text: string } | null;
+  onSwitchAntigravity?: (accountId: string) => void;
   onRefreshAntigravity: () => void;
   onSaveAccountNote: (req: AccountNoteUpdate) => Promise<void> | void;
   onSaveAccountProxy?: (req: UpdateAccountProxyRequest) => Promise<void>;
@@ -334,30 +385,44 @@ export function Overview({
   const [activeTab, setActiveTab] = useState<'codex' | 'antigravity'>('codex');
 
   const isAntigravity = activeTab === 'antigravity';
-  const antigravityGroups = antigravityQuota?.groups ?? [];
-  const antigravityGroupedModels = antigravityQuota ? groupAntigravityModels(antigravityQuota) : [];
-  const antigravityModelCount = antigravityQuota?.models.length ?? 0;
-  const antigravityGroupCount = antigravityGroups.length;
-  const antigravityUsableModelCount = antigravityGroupedModels.length
-    ? antigravityGroupedModels.reduce((sum, { group, models }) => {
-        const groupHasQuota = group.buckets.some((bucket) => (bucket.remainingFraction ?? 0) > 0);
-        return groupHasQuota ? sum + models.length : sum;
-      }, 0)
-    : (antigravityQuota?.models.filter((m) => (m.remainingFraction ?? 0) > 0).length ?? 0);
+  const antigravityPools = summarizeAntigravityPools(antigravityQuota);
+  const antigravityCached = antigravityQuota?.cachedAt !== undefined;
+  const hasLiveQuota = !antigravityCached && antigravityPools.length > 0;
+  const savedAccounts = antigravityAccountOverview?.accounts ?? [];
+  const currentEmail = antigravityAccountOverview?.currentEmail;
+  const localSavedAccount = savedAccounts.find(
+    (account) => account.email.toLowerCase() === currentEmail?.toLowerCase(),
+  );
+  const accountCount = savedAccounts.length + Number(Boolean(currentEmail && !localSavedAccount));
+  const antigravityAccountCount = Math.max(accountCount, Number(hasLiveQuota));
+  const findingAccounts = antigravityAccountOverview === null && antigravityAccountCount === 0;
+  const antigravityPoolCount = antigravityPools.length;
+  const antigravityUsablePoolCount = antigravityPools.filter(
+    (pool) => pool.hasAvailableQuota,
+  ).length;
+  const antigravityPoolCountLabel = `${antigravityPoolCount} quota pool${antigravityPoolCount === 1 ? '' : 's'}`;
+  const antigravityCountLabel = [
+    currentEmail && !localSavedAccount && savedAccounts.length > 0 && `${accountCount} accounts`,
+    savedAccounts.length > 0 && `${savedAccounts.length} saved`,
+    currentEmail && '1 local account',
+    findingAccounts && 'Checking accounts…',
+    antigravityCached && `Cached · ${antigravityPoolCountLabel}`,
+    hasLiveQuota && `1 active · ${antigravityPoolCountLabel}`,
+  ].find(Boolean) || '0 accounts';
 
   const accountsWithQuotaData = isAntigravity
-    ? antigravityUsableModelCount
+    ? Number(hasLiveQuota)
     : countAccountsWithQuotaData(accounts, quotas);
 
   const availableQuotaAccounts = isAntigravity
-    ? antigravityUsableModelCount
+    ? antigravityUsablePoolCount
     : countAccountsWithAvailableQuota(accounts, quotas);
 
   const sessionTotal = isAntigravity
     ? 0
     : accounts.reduce((sum, account) => sum + account.sessionCount, 0);
 
-  const totalCount = isAntigravity ? antigravityModelCount : accounts.length;
+  const totalCount = isAntigravity ? antigravityAccountCount : accounts.length;
 
   const providersCount = isAntigravity ? 1 : providers.length;
   const codexAppLabel =
@@ -367,21 +432,29 @@ export function Overview({
       <div className="metricGrid">
         <Metric
           icon="accounts"
-          label={isAntigravity ? 'Models' : 'Accounts'}
+          label="Accounts"
           value={`${accountsWithQuotaData}/${totalCount}`}
           detail={
             totalCount
               ? `${Math.round((accountsWithQuotaData / totalCount) * 100)}% with data`
-              : 'No profiles yet'
+              : isAntigravity
+                ? antigravityCached
+                  ? 'Showing last quota'
+                  : antigravityQuota
+                    ? 'No active account reported'
+                    : 'Checking Antigravity'
+                : 'No profiles yet'
           }
-          footnote={isAntigravity ? 'Models with available quota' : 'Primary-window quota coverage'}
+          footnote={
+            isAntigravity ? 'Active local Antigravity account' : 'Primary-window quota coverage'
+          }
         />
         <Metric
           icon="sessions"
-          label={isAntigravity ? 'Groups' : 'Sessions'}
-          value={isAntigravity ? antigravityGroupCount : sessionTotal}
-          detail={isAntigravity ? 'Quota groups' : 'Local sessions'}
-          footnote={isAntigravity ? 'Shared model limits' : 'Across your scanned Codex profiles'}
+          label={isAntigravity ? 'Quota pools' : 'Sessions'}
+          value={isAntigravity ? antigravityPoolCount : sessionTotal}
+          detail={isAntigravity ? 'Shared model pools' : 'Local sessions'}
+          footnote={isAntigravity ? 'Gemini and Claude/GPT limits' : 'Across your scanned Codex profiles'}
         />
         <Metric
           icon="providers"
@@ -389,21 +462,23 @@ export function Overview({
           value={providersCount}
           detail={isAntigravity ? 'Local integration' : 'Configured connections'}
           footnote={
-            isAntigravity ? 'Antigravity language server' : 'Responses direct and Chat gateway'
+            isAntigravity ? 'Antigravity quota source' : 'Responses direct and Chat gateway'
           }
         />
         <Metric
           icon="quota"
-          label={isAntigravity ? 'Models usable' : 'Quota usable'}
+          label={isAntigravity ? 'Pools usable' : 'Quota usable'}
           value={availableQuotaAccounts}
-          detail={isAntigravity ? 'Models with quota' : 'Accounts with quota'}
+          detail={isAntigravity ? 'Pools with quota' : 'Accounts with quota'}
           footnote="Based on the latest quota snapshots"
         />
       </div>
 
       <div className="overviewFleetHeading">
-        <h2>{isAntigravity ? 'Antigravity Models' : 'Accounts Fleet'}</h2>
-        <span className="workspaceCount">{totalCount} total</span>
+        <h2>{isAntigravity ? 'Antigravity Accounts' : 'Accounts Fleet'}</h2>
+        <span className="workspaceCount">
+          {isAntigravity ? antigravityCountLabel : `${totalCount} total`}
+        </span>
         {codexAppLabel ? (
           <span className="workspaceCount" aria-label="Codex App target">
             Codex App: <strong>{codexAppLabel}</strong>
@@ -425,11 +500,11 @@ export function Overview({
               type="button"
               role="tab"
               aria-selected={isAntigravity}
-              aria-label={`Antigravity ${antigravityModelCount}`}
+              aria-label={findingAccounts ? 'Antigravity' : `Antigravity ${antigravityAccountCount}`}
               className={`overviewTab ${isAntigravity ? 'active' : ''}`}
               onClick={() => setActiveTab('antigravity')}
             >
-              Antigravity <span>{antigravityModelCount}</span>
+              Antigravity <span>{findingAccounts ? '…' : antigravityAccountCount}</span>
             </button>
           </div>
           {!isAntigravity ? (
@@ -477,14 +552,74 @@ export function Overview({
           setCompactButtons={setCompactButtons}
         />
       ) : (
-        <AntigravityModels
-          quota={antigravityQuota}
-          refreshing={refreshingAntigravity}
-          onRefresh={onRefreshAntigravity}
-        />
+        <>
+          {(currentEmail || savedAccounts.length > 0) && (
+            <section
+              className="cardGrid accountCardGrid antigravityAccountsGrid"
+              aria-label="Antigravity accounts"
+            >
+              {currentEmail && (
+                <AntigravityModels
+                  accountEmail={currentEmail}
+                  quota={antigravityQuota}
+                  refreshing={refreshingAntigravity}
+                  onRefresh={onRefreshAntigravity}
+                />
+              )}
+              <AntigravitySavedAccounts
+                accounts={savedAccounts.filter((account) => account.id !== localSavedAccount?.id)}
+                busy={switchingAntigravity}
+                onSwitch={onSwitchAntigravity}
+              />
+            </section>
+          )}
+          {switchingAntigravity && <p role="status">Switching accounts and restarting Agents…</p>}
+          {antigravitySwitchNotice && (
+            <p role={antigravitySwitchNotice.kind === 'error' ? 'alert' : 'status'}>
+              {antigravitySwitchNotice.text}
+            </p>
+          )}
+          {!currentEmail && (
+            <AntigravityModels
+              quota={antigravityQuota}
+              refreshing={refreshingAntigravity}
+              onRefresh={onRefreshAntigravity}
+            />
+          )}
+        </>
       )}
     </div>
   );
+}
+
+function AntigravitySavedAccounts({
+  accounts,
+  busy,
+  onSwitch,
+}: {
+  accounts: AntigravityAccount[];
+  busy?: boolean;
+  onSwitch?: (accountId: string) => void;
+}) {
+  return accounts.map((account) => (
+    <article
+      key={account.id}
+      className="card accountCard antigravityAccountCard antigravitySavedCard"
+      aria-label={account.email}
+    >
+      <div className="cardHead">
+        <div className="cardTitleRow">
+          <h3>{account.email}</h3>
+        </div>
+      </div>
+      <p className="cardMeta">Switch to this account to view its quota.</p>
+      <div className="accountActions">
+        <UIButton size="sm" disabled={busy || !onSwitch} onClick={() => onSwitch?.(account.id)}>
+          Switch and restart
+        </UIButton>
+      </div>
+    </article>
+  ));
 }
 
 function AuthModeBadge({ authMode }: { authMode?: string | null }) {

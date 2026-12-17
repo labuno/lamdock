@@ -333,3 +333,71 @@ fn locked_target_index_returns_an_explicit_error_without_overwriting_it() {
         "account-api"
     );
 }
+
+#[test]
+fn repairs_persisted_provider_snapshots_in_an_already_projected_copy() {
+    for (from, to) in [("openai", "account-pro"), ("account-pro", "openai")] {
+        let home = tempfile::tempdir().unwrap();
+        let source = profile(home.path(), "source", from, Some("source-model"));
+        let target = profile(home.path(), "target", to, Some("target-model"));
+        let source_path = source.join("sessions/2026/11/03/fixture.jsonl");
+        let target_path = target.join("sessions/2026/11/03/fixture.jsonl");
+        let source_header = serde_json::json!({
+            "type": "session_meta", "payload": {"id": SID, "model_provider": from},
+        });
+        let target_header = serde_json::json!({
+            "type": "session_meta", "payload": {
+                "id": SID, "model_provider": to, "lam_original_model_provider": from
+            },
+        });
+        let owned = serde_json::json!({"type": "event_msg", "payload": {
+            "type": "thread_settings_applied", "thread_id": SID,
+            "thread_settings": {"model_provider_id": from, "model": "historical-model"},
+        }});
+        let foreign = serde_json::json!({"type": "event_msg", "payload": {
+            "type": "thread_settings_applied", "thread_id": "foreign",
+            "thread_settings": {"model_provider_id": from},
+        }});
+        let source_content = format!("{source_header}\n{owned}\n{foreign}\n");
+        let target_only = "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":\"keep target turn\"}}\n";
+        fs::write(&source_path, &source_content).unwrap();
+        fs::write(
+            &target_path,
+            format!("{target_header}\n{owned}\n{foreign}\n{target_only}"),
+        )
+        .unwrap();
+        let db = index(&target, from);
+        let result = relay_resume_session(home.path(), &request(None)).unwrap();
+
+        assert_eq!(result.action, "already_current");
+        let output = fs::read_to_string(&target_path).unwrap();
+        assert!(output.ends_with(target_only));
+        let rows: Vec<serde_json::Value> = output
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            rows[1]["payload"]["thread_settings"]["model_provider_id"],
+            to
+        );
+        assert_eq!(
+            rows[1]["payload"]["thread_settings"]["model"],
+            "historical-model"
+        );
+        assert_eq!(rows[2], foreign);
+        assert_eq!(fs::read_to_string(&source_path).unwrap(), source_content);
+        assert_eq!(
+            db.query_row(
+                "SELECT model_provider FROM threads WHERE id = ?1",
+                [SID],
+                |row| row.get::<_, String>(0)
+            )
+            .unwrap(),
+            to
+        );
+        let repeated = relay_resume_session(home.path(), &request(None)).unwrap();
+        assert_eq!(repeated.action, "already_current");
+        assert!(repeated.backup_path.is_none());
+        assert_eq!(fs::read_to_string(&target_path).unwrap(), output);
+    }
+}

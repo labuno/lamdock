@@ -234,6 +234,109 @@ fn antigravity_auto_discovery_reports_process_scan_failure_without_manual_config
 }
 
 #[test]
+fn antigravity_console_and_ide_are_distinguished_before_querying_quota() {
+    let _guard = env_lock().lock().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let commands = tempfile::tempdir().unwrap();
+    let ps = commands.path().join("ps");
+    let curl = commands.path().join("curl");
+    let agy = home.path().join(".local/bin/agy");
+    let console = "42 /Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --app_data_dir antigravity --read_host_bridge_token_from_stdin";
+    let other = "43 /Applications/Other.app/Contents/bin/language_server --csrf_token other-token";
+    let ide = "44 /Applications/Antigravity IDE.app/Contents/Resources/app/extensions/antigravity/bin/language_server_macos_arm --csrf_token=ide-token --app_data_dir antigravity-ide";
+    let console_with_token = format!("{console} --csrf_token console-token");
+    let listing = |rows: &str| format!("#!/bin/sh\nprintf '%s\\n' '{rows}'\n");
+    write(&ps, &listing(&format!("{console}\n{other}")));
+    write(
+        &curl,
+        r#"#!/bin/sh
+case "$*" in
+    *"X-Codeium-Csrf-Token: console-token"*51031*GetUserStatus)
+        printf '%s' '{"cascadeModelConfigData":{"clientModelConfigs":[{"label":"Gemini from console"}]}}'
+        ;;
+    *"X-Codeium-Csrf-Token: ide-token"*51031*GetUserStatus)
+        printf '%s' '{"cascadeModelConfigData":{"clientModelConfigs":[{"label":"Gemini"}]}}'
+        ;;
+    *) exit 1 ;;
+esac
+"#,
+    );
+    write(&agy, "#!/bin/sh\nexit 1\n");
+    for command in [&ps, &curl, &agy] {
+        fs::set_permissions(command, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let original_path = std::env::var_os("PATH");
+    let original_home = std::env::var_os("HOME");
+    std::env::set_var("PATH", commands.path());
+    std::env::set_var("HOME", home.path());
+    let automatic = get_live_antigravity_quota(home.path());
+    set_antigravity_port(home.path(), Some(51031)).unwrap();
+    let manual = get_live_antigravity_quota(home.path());
+    write(&ps, &listing(&format!("{console}\n{other}\n{ide}")));
+    let with_ide = get_live_antigravity_quota(home.path());
+    write(&ps, &listing(&format!("{ide}\n{console_with_token}")));
+    let with_both_available = get_live_antigravity_quota(home.path());
+    restore_env_var("HOME", original_home);
+    restore_env_var("PATH", original_path);
+
+    for response in [automatic.unwrap(), manual.unwrap()] {
+        assert!(!response.ok);
+        let error = response.error.unwrap();
+        assert!(
+            error.starts_with(
+                "Antigravity is running, but LamDock could not find the authentication details needed for its local quota connection."
+            ),
+            "{error}"
+        );
+    }
+    let response = with_ide.unwrap();
+    assert!(response.ok, "{:?}", response.error);
+    assert_eq!(response.models[0].label, "Gemini");
+    let response = with_both_available.unwrap();
+    assert!(response.ok, "{:?}", response.error);
+    assert_eq!(response.models[0].label, "Gemini from console");
+}
+
+#[test]
+fn antigravity_uses_cli_quota_without_an_ide_in_automatic_mode() {
+    let _guard = env_lock().lock().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let commands = tempfile::tempdir().unwrap();
+    let ps = commands.path().join("ps");
+    let agy = home.path().join(".local/bin/agy");
+    write(
+        &ps,
+        "#!/bin/sh\nprintf '%s\\n' '42 /Applications/Antigravity.app/Contents/Resources/bin/language_server --read_host_bridge_token_from_stdin'\n",
+    );
+    write(
+        &agy,
+        r#"#!/bin/sh
+test "$*" = '-p /usage --output-format json --print-timeout 15s' || exit 1
+printf '%s' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.8,"reset_time":"2026-11-28T23:28:29Z"}]}]}}}'
+"#,
+    );
+    for command in [&ps, &agy] {
+        fs::set_permissions(command, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let original_path = std::env::var_os("PATH");
+    let original_home = std::env::var_os("HOME");
+    std::env::set_var("PATH", commands.path());
+    std::env::set_var("HOME", home.path());
+    let automatic = get_live_antigravity_quota(home.path());
+    set_antigravity_port(home.path(), Some(51031)).unwrap();
+    let manual = get_live_antigravity_quota(home.path());
+    restore_env_var("HOME", original_home);
+    restore_env_var("PATH", original_path);
+
+    let response = automatic.unwrap();
+    assert!(response.ok, "{:?}", response.error);
+    assert!(response.models.is_empty());
+    assert_eq!(response.groups[0].display_name, "Gemini Models");
+    assert_eq!(response.groups[0].buckets[0].remaining_fraction, Some(0.8));
+    assert!(!manual.unwrap().ok);
+}
+
+#[test]
 fn runtime_home_root_uses_explicit_lam_home_for_all_launch_modes() {
     let _guard = env_lock().lock().unwrap();
     let home = temp_home("runtime-home");
@@ -1183,6 +1286,7 @@ fn relay_resume_copies_missing_session_and_builds_target_resume() {
             cwd: Some("/tmp/relay".into()),
             diverged_strategy: None,
             confirm_compatibility_loss: false,
+            summarize_unsupported_history: false,
             target_model: None,
         },
     )
@@ -1221,6 +1325,7 @@ fn relay_resume_extends_target_when_target_is_source_prefix() {
             cwd: Some("/tmp/relay".into()),
             diverged_strategy: None,
             confirm_compatibility_loss: false,
+            summarize_unsupported_history: false,
             target_model: None,
         },
     )
@@ -1255,6 +1360,7 @@ fn relay_resume_skips_when_target_already_contains_source() {
             cwd: Some("/tmp/relay".into()),
             diverged_strategy: None,
             confirm_compatibility_loss: false,
+            summarize_unsupported_history: false,
             target_model: None,
         },
     )
@@ -1293,6 +1399,7 @@ fn relay_resume_rejects_diverged_session_and_keeps_backup() {
             cwd: Some("/tmp/relay".into()),
             diverged_strategy: None,
             confirm_compatibility_loss: false,
+            summarize_unsupported_history: false,
             target_model: None,
         },
     )
@@ -1337,6 +1444,7 @@ fn relay_resume_diverged_prefer_source_replaces_target_with_backup() {
             cwd: Some("/tmp/relay".into()),
             diverged_strategy: Some("prefer_source".into()),
             confirm_compatibility_loss: false,
+            summarize_unsupported_history: false,
             target_model: None,
         },
     )
@@ -1370,6 +1478,7 @@ fn relay_resume_diverged_prefer_target_keeps_target_and_copies_source_fork() {
             cwd: Some("/tmp/relay".into()),
             diverged_strategy: Some("prefer_target".into()),
             confirm_compatibility_loss: false,
+            summarize_unsupported_history: false,
             target_model: None,
         },
     )
@@ -1405,6 +1514,7 @@ fn relay_resume_diverged_summarize_fork_writes_target_handoff_without_overwrite(
             cwd: Some("/tmp/relay".into()),
             diverged_strategy: Some("summarize_fork_with_target_account".into()),
             confirm_compatibility_loss: false,
+            summarize_unsupported_history: false,
             target_model: None,
         },
     )
@@ -1432,6 +1542,7 @@ fn relay_resume_diverged_summarize_fork_writes_target_handoff_without_overwrite(
             cwd: Some("/tmp/relay".into()),
             diverged_strategy: Some("summarize_fork_with_target_account".into()),
             confirm_compatibility_loss: false,
+            summarize_unsupported_history: false,
             target_model: None,
         },
     )

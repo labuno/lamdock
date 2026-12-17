@@ -5,14 +5,18 @@ import * as api from '../lib/api';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { confirm as dialogConfirm } from '@tauri-apps/plugin-dialog';
+import { version as appVersion } from '../../package.json';
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(),
 }));
 
+const startDraggingMock = vi.fn(() => Promise.resolve());
+
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   getCurrentWebviewWindow: vi.fn(() => ({
     hide: vi.fn(),
+    startDragging: startDraggingMock,
     listen: vi.fn(() => Promise.resolve(vi.fn())),
   })),
 }));
@@ -134,6 +138,7 @@ function setTauriInternals(enabled: boolean) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.clearAllMocks();
   setTauriInternals(true);
   Object.defineProperty(window, 'matchMedia', {
@@ -494,7 +499,7 @@ describe('TrayQuotaPanel', () => {
     expect(api.getProfileQuota).not.toHaveBeenCalledWith('api-1', true);
   });
 
-  it('shows Antigravity model rows with weekly and five-hour quota windows', async () => {
+  it('shows a single Antigravity account card with compact dual-pool rows', async () => {
     vi.mocked(api.getAntigravityQuota).mockResolvedValue({
       ok: true,
       models: [
@@ -549,10 +554,77 @@ describe('TrayQuotaPanel', () => {
 
     fireEvent.click(await screen.findByRole('tab', { name: /antigravity/i }));
 
-    await waitFor(() => expect(screen.getByText('Gemini Flash')).toBeTruthy());
-    expect(screen.getByText('Claude Sonnet')).toBeTruthy();
-    expect(screen.getAllByText('Weekly Limit').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('5h').length).toBeGreaterThan(0);
+    const cards = await screen.findAllByRole('article', { name: 'Antigravity account' });
+    expect(cards).toHaveLength(1);
+    const card = cards[0];
+    expect(card.getAttribute('data-active')).toBe('true');
+    expect(within(card).getByText('Gemini')).toBeTruthy();
+    expect(within(card).getByText('Claude/GPT')).toBeTruthy();
+    expect(within(card).getByText('73%')).toBeTruthy();
+    expect(within(card).getByText('91%')).toBeTruthy();
+    expect(within(card).getByText('100%')).toBeTruthy();
+    expect(within(card).getByText('66%')).toBeTruthy();
+    expect(screen.getByText('87%')).toBeTruthy();
+  });
+
+  it('does not mark cached Antigravity quota as an active account', async () => {
+    vi.mocked(api.getAntigravityQuota).mockResolvedValueOnce({
+      ok: true,
+      models: [{ label: 'Gemini Flash', remainingFraction: 0.8 }],
+    });
+    const first = render(<TrayQuotaPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: /antigravity/i }));
+    await screen.findByRole('article', { name: 'Antigravity account' });
+    first.unmount();
+
+    vi.mocked(api.getAntigravityQuota).mockReturnValueOnce(new Promise(() => {}));
+    render(<TrayQuotaPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: /antigravity/i }));
+    const card = await screen.findByRole('article', { name: 'Antigravity account' });
+    expect(within(card).getByText('Cached')).toBeTruthy();
+    expect(card.getAttribute('data-active')).toBe('false');
+  });
+
+  it('shows the Antigravity account card when only quota groups are returned', async () => {
+    vi.mocked(api.getAntigravityQuota).mockResolvedValue({
+      ok: true,
+      models: [],
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            { displayName: 'Weekly Limit Remaining', window: 'weekly', remainingFraction: 0.8 },
+            { displayName: 'Five Hour Limit Remaining', window: '5h', remainingFraction: 0.5 },
+          ],
+        },
+      ],
+    });
+    render(<TrayQuotaPanel />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: /antigravity/i }));
+    const card = await screen.findByRole('article', { name: 'Antigravity account' });
+    expect(within(card).getByText('Gemini')).toBeTruthy();
+    expect(screen.getByText('Accounts')).toBeTruthy();
+    expect(screen.getByText('Pools')).toBeTruthy();
+    expect(screen.getByText('1/1')).toBeTruthy();
+    expect(within(card).getByText('80%')).toBeTruthy();
+    expect(within(card).getByText('50%')).toBeTruthy();
+  });
+
+  it('allows dragging the tray popover from its header without hijacking action buttons', async () => {
+    startDraggingMock.mockClear();
+    render(<TrayQuotaPanel />);
+
+    const heading = await screen.findByRole('heading', { name: 'LamDock' });
+    const header = heading.closest('header');
+    expect(header?.hasAttribute('data-tauri-drag-region')).toBe(true);
+
+    fireEvent.mouseDown(heading, { button: 0 });
+    expect(startDraggingMock).toHaveBeenCalledTimes(1);
+
+    startDraggingMock.mockClear();
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Close panel' }), { button: 0 });
+    expect(startDraggingMock).not.toHaveBeenCalled();
   });
 
   it('keeps Quit and Open without the retired local Stats action', async () => {
@@ -572,7 +644,7 @@ describe('TrayQuotaPanel', () => {
 
 it('shows the current application version and identifies the active account card', async () => {
   render(<TrayQuotaPanel />);
-  expect(await screen.findByText('v0.4.4')).toBeTruthy();
+  expect(await screen.findByText(`v${appVersion}`)).toBeTruthy();
   const card = await screen.findByRole('article', { name: 'main account' });
   expect(card.getAttribute('data-active')).toBe('true');
   expect(screen.getByRole('button', { name: 'Open' })).toBeTruthy();

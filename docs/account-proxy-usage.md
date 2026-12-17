@@ -18,7 +18,7 @@
 
 ### 终端直接启动
 
-LAM 在 `~/.local/bin/codex` 安装独立入口，不覆盖 Bun/npm 的原始程序。没有显式 CODEX_HOME 时使用 main；`codex-luna002` 或标准的 `CODEX_HOME=$HOME/.codex-luna002 codex` 使用 luna002 的设置。自定义外部 CODEX_HOME 不借用 main 的设置。关闭或未配置代理时不注入代理变量。
+LAM 在 `~/.local/bin/codex` 安装独立入口，不覆盖 Bun/npm 的原始程序。没有显式 CODEX_HOME 时使用 main；`codex-example` 或标准的 `CODEX_HOME=$HOME/.codex-example codex` 使用 example 的设置。自定义外部 CODEX_HOME 不借用 main 的设置。关闭或未配置代理时不注入代理变量。
 
 本机 PATH 已包含该目录且优先级正确。已打开的终端执行一次：
 
@@ -64,7 +64,7 @@ cargo test --quiet
 
 既有检查问题（基线亦存在）：全量 lint 中 App.tsx 的 set-state-in-effect 错误与 authCommand unused 警告；test:ui 静态脚本要求已不存在的 No sessions. 文案。未改动无关业务消除这些报告。
 
-终端入口本机验收：新登录 zsh 解析到 `~/.local/bin/codex`；真实 Codex `--version` 返回 0.163.0。临时假 Codex 通过同一命令读取到 main 的 `http://127.0.0.1:17891`，并用继承代理的 curl 探测得到出口 `161.118.202.47`。此项不发送真实帐号请求或消耗额度，不能代替重启后的真实 Codex 对话验收。
+终端入口验收：新登录 zsh 应解析到 `~/.local/bin/codex`，并能执行官方 Codex CLI。使用临时假 Codex 验证入口继承目标账号的代理设置，再通过网络探测确认代理生效。此项不发送真实帐号请求或消耗额度，不能代替重启后的真实 Codex 对话验收。
 
 ### cmux 兼容性修复
 

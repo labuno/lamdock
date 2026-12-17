@@ -155,7 +155,7 @@ fn fixture_manifest_is_complete_immutable_and_sanitized() {
             "/Users/",
             "/home/",
             "C:\\Users\\",
-            "zhanhd",
+            "personal-username",
         ] {
             assert!(!body.contains(forbidden), "{relative} contains {forbidden}");
         }

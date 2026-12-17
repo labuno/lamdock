@@ -39,12 +39,12 @@ import {
   quotaRemainingPercent,
   resetCreditDisplay,
 } from '../lib/quota';
-import { formatOfficialCountdown, formatResetCountdown } from '../lib/reset';
+import { formatResetCountdown } from '../lib/reset';
 import { authModeLabel, codexAppSwitchBlocker } from '../lib/auth';
 import {
-  formatAntigravityBucketLabel,
-  groupAntigravityModels,
-  quotaBucketUsedPercent,
+  averageAntigravityPrimaryRemaining,
+  formatCompactAntigravityCountdown,
+  summarizeAntigravityPools,
 } from '../lib/antigravity';
 import { scheduleTrayPopoverWindowSize } from '../lib/tray-popover-size';
 import type { ThemeMode } from '../lib/theme';
@@ -348,7 +348,9 @@ interface TrayPopoverHeaderProps {
   avg5hRemaining: number | null;
   availableQuotaAccounts: number;
   activeAccountDisplayName?: string;
+  antigravityCached?: boolean;
   activeSessionId?: string;
+  activeSummaryText?: string;
   resolvedTheme: 'light' | 'dark';
   onToggleTheme: () => void;
   activeProviderId?: string;
@@ -365,7 +367,9 @@ function TrayPopoverHeader({
   avg5hRemaining,
   availableQuotaAccounts,
   activeAccountDisplayName,
+  antigravityCached,
   activeSessionId,
+  activeSummaryText,
   resolvedTheme,
   onToggleTheme,
   activeProviderId,
@@ -377,11 +381,24 @@ function TrayPopoverHeader({
     }
   };
 
+  const handleHeaderMouseDown = (event: React.MouseEvent<HTMLElement>) => {
+    if (event.button !== 0 || !inTauri()) return;
+    const target = event.target as HTMLElement | null;
+    if (!target || target.closest('button, a, input, select, textarea, [role="button"]')) return;
+    if (!target.hasAttribute('data-tauri-drag-region')) {
+      void getCurrentWebviewWindow().startDragging();
+    }
+  };
+
   const isAntigravity = activeProviderId === 'antigravity';
 
   return (
     <section className="trayPopoverFixedHead" aria-label="Quota header">
-      <header className="trayPopoverHead">
+      <header
+        className="trayPopoverHead"
+        data-tauri-drag-region
+        onMouseDown={handleHeaderMouseDown}
+      >
         <div className="trayBrand">
           <span className="trayBrandMark" aria-hidden>
             <IconLogo size={24} />
@@ -438,17 +455,17 @@ function TrayPopoverHeader({
 
       <section className="trayStats" aria-label="Quota summary">
         <div>
-          <span>{isAntigravity ? 'Models' : 'Accounts'}</span>
+          <span>Accounts</span>
           <strong>
             {accountsWithQuotaData}/{totalAccounts}
           </strong>
         </div>
         <div>
-          <span>{isAntigravity ? 'Avg Quota' : '5h avg'}</span>
+          <span>5h avg</span>
           <strong>{avg5hRemaining === null ? 'N/A' : `${avg5hRemaining}%`}</strong>
         </div>
         <div>
-          <span>Usable</span>
+          <span>{isAntigravity ? 'Pools' : 'Usable'}</span>
           <strong>{availableQuotaAccounts}</strong>
         </div>
       </section>
@@ -459,15 +476,20 @@ function TrayPopoverHeader({
         </p>
       ) : null}
 
-      <section className="trayActiveSource" aria-label="Active source session">
+      <section
+        className="trayActiveSource"
+        aria-label={antigravityCached ? 'Last source session' : 'Active source session'}
+      >
         <div className="trayActiveSourceBar">
-          <span className="activeDot" />
-          <span className="activeLabel">Active</span>
+          {!antigravityCached && <span className="activeDot" />}
+          <span className="activeLabel">{antigravityCached ? 'Cached' : 'Active'}</span>
           <strong className="activeAccount" title={activeAccountDisplayName}>
             {activeAccountDisplayName ?? 'No session'}
           </strong>
-          <span className="activeSessionId">{activeSessionId ?? 'No active session'}</span>
-          {activeSessionId && (
+          <span className="activeSessionId">
+            {activeSummaryText ?? activeSessionId ?? 'No active session'}
+          </span>
+          {!isAntigravity && activeSessionId && (
             <button
               type="button"
               className="trayActiveSourceCopyBtn"
@@ -526,21 +548,24 @@ function TrayPopoverFooter({ onClose: _onClose, onOpen }: TrayPopoverFooterProps
   );
 }
 
-function formatRelativeTime(resetTimeStr: string | null | undefined): string {
-  return formatOfficialCountdown(resetTimeStr);
-}
-
 interface TrayAntigravityModelListProps {
   quota: AntigravityQuotaResponse | null;
   isDark: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
 }
 
-function TrayAntigravityModelList({ quota, isDark }: TrayAntigravityModelListProps) {
+function TrayAntigravityModelList({
+  quota,
+  isDark,
+  refreshing,
+  onRefresh,
+}: TrayAntigravityModelListProps) {
   const [_, setTick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => {
       setTick((t) => t + 1);
-    }, 1000);
+    }, 30_000);
     return () => clearInterval(timer);
   }, []);
 
@@ -575,8 +600,9 @@ function TrayAntigravityModelList({ quota, isDark }: TrayAntigravityModelListPro
     );
   }
 
-  const groupedModels = groupAntigravityModels(quota);
-  if (quota.models.length === 0 && groupedModels.length === 0) {
+  const cached = quota.cachedAt !== undefined;
+  const pools = summarizeAntigravityPools(quota);
+  if (pools.length === 0) {
     return (
       <div className="trayProviderRows">
         <p className="trayPopoverEmpty">No Antigravity models found.</p>
@@ -584,157 +610,93 @@ function TrayAntigravityModelList({ quota, isDark }: TrayAntigravityModelListPro
     );
   }
 
-  if (groupedModels.length > 0) {
-    return (
-      <div className="trayProviderRows">
-        {groupedModels.flatMap(({ group, models }, groupIndex) =>
-          models.map((model, modelIndex) => {
-            const modelTheme = getAccountTheme(model.label, groupIndex + modelIndex, isDark);
-            const cardStyle = {
-              borderColor: modelTheme.color + '22',
-            } as CSSProperties;
-
-            const primaryBucket =
-              group.buckets.find(
-                (b) =>
-                  b.displayName.toLowerCase().includes('five') ||
-                  b.displayName.toLowerCase().includes('5h'),
-              ) || group.buckets[0];
-            const secondaryBucket =
-              group.buckets.find((b) => b.displayName.toLowerCase().includes('weekly')) ||
-              group.buckets[1];
-
-            const getRemainingPercent = (bucket?: (typeof group.buckets)[0]) => {
-              if (!bucket) return null;
-              const used = quotaBucketUsedPercent(bucket);
-              return used === null ? null : Math.max(0, 100 - used);
-            };
-
-            const primaryRemaining = getRemainingPercent(primaryBucket);
-            const secondaryRemaining = getRemainingPercent(secondaryBucket);
-
-            const primaryStateTheme = getQuotaStateTheme(primaryRemaining, isDark);
-            const secondaryStateTheme = getQuotaStateTheme(secondaryRemaining, isDark);
-
-            return (
-              <div
-                className="trayAccountRow trayAntigravityModelRow"
-                key={model.label}
-                style={cardStyle}
-              >
-                <div className="trayAccountRowTop">
-                  <div className="trayAccountMain">
-                    <span
-                      className="trayAccountStatusDot"
-                      style={{
-                        backgroundColor: modelTheme.color,
-                        boxShadow: `0 0 4px ${modelTheme.glow}`,
-                      }}
-                    />
-                    <div className="trayAccountNameWrap">
-                      <strong title={model.label}>{model.label}</strong>
-                      <span className="accountActiveBadge">{group.displayName}</span>
-                    </div>
-                  </div>
-                </div>
-                <TrayQuotaRowContent
-                  primaryLabel={
-                    primaryBucket ? formatAntigravityBucketLabel(primaryBucket.displayName) : 'N/A'
-                  }
-                  primarySubLabel={
-                    primaryBucket && primaryBucket.resetTime
-                      ? `${formatRelativeTime(primaryBucket.resetTime)}`
-                      : 'No reset'
-                  }
-                  primaryRemaining={primaryRemaining}
-                  primaryTheme={primaryStateTheme}
-                  secondaryLabel={
-                    secondaryBucket
-                      ? formatAntigravityBucketLabel(secondaryBucket.displayName)
-                      : null
-                  }
-                  secondaryRemaining={secondaryRemaining}
-                  secondarySubLabel={
-                    secondaryBucket && secondaryBucket.resetTime
-                      ? `${formatRelativeTime(secondaryBucket.resetTime)}`
-                      : null
-                  }
-                  secondaryTheme={secondaryStateTheme}
-                  hiddenOriginalLabels={{
-                    primary: primaryBucket?.displayName,
-                    secondary: secondaryBucket?.displayName,
-                  }}
-                />
-              </div>
-            );
-          }),
-        )}
-      </div>
-    );
-  }
-
   return (
     <div className="trayProviderRows">
-      {quota.models.map((model, index) => {
-        const remainingFraction = model.remainingFraction ?? null;
-        const remainingPercent =
-          remainingFraction !== null ? Math.round(remainingFraction * 100) : null;
-        const isDepleted = remainingPercent === 0;
-
-        const modelTheme = getAccountTheme(model.label, index, isDark);
-        const stateTheme = getQuotaStateTheme(remainingPercent, isDark);
-
-        const cardStyle = {
-          borderColor: modelTheme.color + '22',
-        } as CSSProperties;
-
-        return (
-          <div className="trayAccountRow" key={model.label} style={cardStyle}>
-            <div className="trayAccountRowTop">
-              <div className="trayAccountMain">
-                <span
-                  className="trayAccountStatusDot"
-                  style={{
-                    backgroundColor: isDepleted ? '#ef4444' : '#22c55e',
-                    boxShadow: isDepleted
-                      ? '0 0 4px rgba(239, 68, 68, 0.5)'
-                      : '0 0 4px rgba(34, 197, 94, 0.5)',
-                  }}
-                />
-                <div
-                  className="trayAccountNameWrap"
-                  style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-                >
-                  <strong title={model.label}>{model.label}</strong>
-                  {isDepleted && (
-                    <span
-                      style={{ fontSize: '12px' }}
-                      title="Quota depleted"
-                      role="img"
-                      aria-label="warning"
-                    >
-                      ⚠️
-                    </span>
-                  )}
-                </div>
-              </div>
+      <div
+        className="trayAccountRow trayAntigravityAccountRow"
+        role="article"
+        aria-label="Antigravity account"
+        data-active={!cached}
+      >
+        <div className="trayAccountRowTop">
+          <div className="trayAccountMain">
+            <span className={`trayAccountStatusDot${cached ? '' : ' isActive'}`} />
+            <div className="trayAccountNameWrap">
+              <strong title="Antigravity">Antigravity</strong>
+              <span className="badge badge--authMode">{cached ? 'Cached' : 'Live'}</span>
+              <span className="badge badge--antigravityPlan">LOCAL</span>
             </div>
-
-            <TrayQuotaRowContent
-              primaryLabel="Quota"
-              primarySubLabel="remaining"
-              primaryRemaining={remainingPercent}
-              primaryTheme={stateTheme}
-              secondaryLabel="limit"
-              secondaryRemaining={remainingPercent}
-              secondarySubLabel={
-                model.resetTime ? `${formatRelativeTime(model.resetTime)}` : 'No reset scheduled'
-              }
-              secondaryTheme={stateTheme}
-            />
           </div>
-        );
-      })}
+          <div className="trayAccountActions">
+            <button
+              type="button"
+              className={`trayAccountRefreshButton ${refreshing ? 'isRefreshing' : ''}`}
+              aria-label="Refresh Antigravity quota"
+              title="Refresh Antigravity quota"
+              disabled={refreshing}
+              onClick={onRefresh}
+            >
+              <IconRefresh size={12} />
+            </button>
+            {!cached && <span className="trayAgyActivePill">Active</span>}
+          </div>
+        </div>
+
+        <div className="trayAgyPools">
+          {pools.map((pool) => (
+            <div
+              className={`trayAgyPoolRow ${pool.windows.length === 1 ? 'trayAgyPoolRow--single' : ''}`}
+              key={pool.id}
+            >
+              <div className="trayAgyPoolLabel" title={pool.displayName}>
+                <span
+                  className={`trayAgyPoolDot trayAgyPoolDot--${pool.tone}`}
+                  aria-hidden="true"
+                />
+                <span>{pool.shortName}</span>
+                {pool.displayName !== pool.shortName ? (
+                  <span style={{ display: 'none' }}>{pool.displayName}</span>
+                ) : null}
+              </div>
+
+              {pool.windows.map((win) => {
+                const stateTheme = getQuotaStateTheme(win.remainingPercent, isDark);
+                const resetLabel =
+                  win.remainingPercent !== null
+                    ? formatCompactAntigravityCountdown(win.resetAt)
+                    : 'No data';
+                return (
+                  <div className="trayAgyPoolMetric" key={win.key}>
+                    <div className="trayAgyPoolMetricHead">
+                      <span>
+                        {win.shortLabel}
+                        {win.originalLabel !== win.shortLabel ? (
+                          <span style={{ display: 'none' }}>{win.originalLabel}</span>
+                        ) : null}
+                      </span>
+                      <strong style={{ color: stateTheme.color }}>
+                        {win.remainingPercent === null ? 'N/A' : `${win.remainingPercent}%`}
+                      </strong>
+                    </div>
+                    <div className="trayQuotaTrack">
+                      <i
+                        style={{
+                          width: `${win.remainingPercent ?? 0}%`,
+                          background: stateTheme.color,
+                          boxShadow: `0 0 4px ${stateTheme.glow}`,
+                        }}
+                      />
+                    </div>
+                    <span className="trayAgyPoolReset" title={win.resetAt ?? undefined}>
+                      {resetLabel}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -757,6 +719,9 @@ interface TrayAccountListProps {
   bindings: ProfileProviderBindingViewV2[];
   isDark: boolean;
   antigravityQuota: AntigravityQuotaResponse | null;
+  antigravityAccountCount: number;
+  refreshingAntigravity: boolean;
+  onRefreshAntigravity: () => void;
 }
 
 function TrayAccountList({
@@ -777,6 +742,9 @@ function TrayAccountList({
   bindings,
   isDark,
   antigravityQuota,
+  antigravityAccountCount,
+  refreshingAntigravity,
+  onRefreshAntigravity,
 }: TrayAccountListProps) {
   const activeGroup =
     providerGroups.find((group) => group.id === activeProviderId) ?? providerGroups[0];
@@ -809,7 +777,7 @@ function TrayAccountList({
                 {group.title}
                 {group.id === 'codex' && <em>{group.accounts.length}</em>}
                 {group.id === 'antigravity' && antigravityQuota?.ok && (
-                  <em>{antigravityQuota.models.length}</em>
+                  <em>{antigravityAccountCount}</em>
                 )}
               </button>
             ))}
@@ -830,7 +798,12 @@ function TrayAccountList({
         ) : null}
 
         {activeGroup.id === 'antigravity' ? (
-          <TrayAntigravityModelList quota={antigravityQuota} isDark={isDark} />
+          <TrayAntigravityModelList
+            quota={antigravityQuota}
+            isDark={isDark}
+            refreshing={refreshingAntigravity}
+            onRefresh={onRefreshAntigravity}
+          />
         ) : activeGroup.accounts.length === 0 ? (
           <div className="trayProviderRows">
             <p className="trayPopoverEmpty">No Codex profiles found.</p>
@@ -1348,14 +1321,21 @@ export function TrayQuotaPanel() {
   const availableQuotaAccounts = countAccountsWithAvailableQuota(accounts, quotas);
   const avg5hRemaining = averagePrimaryRemainingPercent(quotas);
 
-  const antigravityModelsCount = antigravityQuota?.models.length ?? 0;
-  const antigravityUsableCount =
-    antigravityQuota?.models.filter((m) => (m.remainingFraction ?? 0) > 0).length ?? 0;
-  const antigravityAvgRemaining = useMemo(() => {
-    if (!antigravityQuota?.models.length) return null;
-    const total = antigravityQuota.models.reduce((sum, m) => sum + (m.remainingFraction ?? 0), 0);
-    return Math.round((total / antigravityQuota.models.length) * 100);
-  }, [antigravityQuota]);
+  const antigravityPools = useMemo(
+    () => summarizeAntigravityPools(antigravityQuota),
+    [antigravityQuota],
+  );
+  const antigravityCached = antigravityQuota?.cachedAt !== undefined;
+  const antigravityAccountCount = !antigravityCached && antigravityPools.length > 0 ? 1 : 0;
+  const antigravityUsablePools = antigravityPools.filter((pool) => pool.hasAvailableQuota).length;
+  const antigravityAvgRemaining = useMemo(
+    () => averageAntigravityPrimaryRemaining(antigravityPools),
+    [antigravityPools],
+  );
+  const antigravityActiveSummary =
+    antigravityPools.length > 0
+      ? `${antigravityPools.length} quota pool${antigravityPools.length === 1 ? '' : 's'}`
+      : 'Antigravity offline';
 
   const activeAccount =
     authMode === 'pat'
@@ -1376,7 +1356,7 @@ export function TrayQuotaPanel() {
       {
         id: 'antigravity',
         title: 'Antigravity',
-        meta: 'IDE',
+        meta: 'Quota',
         accounts: [],
       },
     ];
@@ -1429,6 +1409,7 @@ export function TrayQuotaPanel() {
     quotas.length,
     activeGroup?.accounts.length,
     antigravityQuota?.models.length,
+    antigravityQuota?.groups?.length,
   ]);
 
   return (
@@ -1438,14 +1419,26 @@ export function TrayQuotaPanel() {
         refreshing={refreshing || refreshingAntigravity}
         onRefresh={() => void handleRefreshAll()}
         onClose={() => void closePopover()}
-        accountsWithQuotaData={isAntigravityActive ? antigravityUsableCount : accountsWithQuotaData}
-        totalAccounts={isAntigravityActive ? antigravityModelsCount : accounts.length || 0}
+        accountsWithQuotaData={
+          isAntigravityActive ? antigravityAccountCount : accountsWithQuotaData
+        }
+        totalAccounts={isAntigravityActive ? antigravityAccountCount : accounts.length || 0}
         avg5hRemaining={isAntigravityActive ? antigravityAvgRemaining : avg5hRemaining}
         availableQuotaAccounts={
-          isAntigravityActive ? antigravityUsableCount : availableQuotaAccounts
+          isAntigravityActive ? antigravityUsablePools : availableQuotaAccounts
         }
-        activeAccountDisplayName={activeAccount?.displayName ?? activeSession?.accountId}
-        activeSessionId={activeSession?.id}
+        activeAccountDisplayName={
+          isAntigravityActive
+            ? antigravityCached || antigravityAccountCount > 0
+              ? 'Antigravity'
+              : antigravityQuota
+                ? 'Offline'
+                : 'Checking'
+            : (activeAccount?.displayName ?? activeSession?.accountId)
+        }
+        antigravityCached={isAntigravityActive && antigravityCached}
+        activeSessionId={isAntigravityActive ? undefined : activeSession?.id}
+        activeSummaryText={isAntigravityActive ? antigravityActiveSummary : undefined}
         resolvedTheme={resolvedTheme}
         onToggleTheme={handleToggleTheme}
         activeProviderId={activeProviderId}
@@ -1474,6 +1467,9 @@ export function TrayQuotaPanel() {
         bindings={bindings}
         isDark={resolvedTheme === 'dark'}
         antigravityQuota={antigravityQuota}
+        antigravityAccountCount={antigravityAccountCount}
+        refreshingAntigravity={refreshingAntigravity}
+        onRefreshAntigravity={() => void loadAntigravity(true)}
       />
 
       <TrayPopoverFooter onClose={() => void closePopover()} onOpen={() => void openMain()} />

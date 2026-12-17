@@ -341,7 +341,11 @@ describe('useAccountStore', () => {
     });
   });
 
-  it('asks before retrying a representation-loss relay', async () => {
+  it.each([
+    ['RELAY_COMPATIBILITY_CONFIRMATION_REQUIRED', true, { confirmCompatibilityLoss: true }],
+    ['RELAY_COMPATIBILITY_BLOCKED', true, { summarizeUnsupportedHistory: true }],
+    ['RELAY_COMPATIBILITY_BLOCKED', false, null],
+  ])('asks before retrying %s with consent %s', async (code, consent, retry) => {
     const target = {
       id: 'target',
       displayName: 'target',
@@ -375,11 +379,11 @@ describe('useAccountStore', () => {
       currentModel: 'model-source',
       providerMismatch: false,
     };
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(window, 'confirm').mockReturnValue(consent);
     vi.mocked(api.relayResumeSession)
-      .mockRejectedValueOnce({ code: 'RELAY_COMPATIBILITY_CONFIRMATION_REQUIRED' })
+      .mockRejectedValueOnce({ code })
       .mockResolvedValueOnce({
-        action: 'copied',
+        action: code === 'RELAY_COMPATIBILITY_BLOCKED' ? 'started_summary' : 'copied',
         fromProfileId: 'source',
         toProfileId: 'target',
         sessionId: 'session-1',
@@ -389,11 +393,15 @@ describe('useAccountStore', () => {
         warnings: ['confirmed loss'],
       });
 
-    expect(await useAccountStore.getState().relaySessionTo(session, target)).toBe(true);
+    expect(await useAccountStore.getState().relaySessionTo(session, target)).toBe(consent);
     expect(window.confirm).toHaveBeenCalledTimes(1);
-    expect(api.relayResumeSession).toHaveBeenLastCalledWith(
-      expect.objectContaining({ confirmCompatibilityLoss: true }),
-    );
+    expect(api.relayResumeSession).toHaveBeenCalledTimes(consent ? 2 : 1);
+    if (retry)
+      expect(api.relayResumeSession).toHaveBeenLastCalledWith(expect.objectContaining(retry));
+    else expect(api.openTerminalWithCommand).not.toHaveBeenCalled();
+    if (code === 'RELAY_COMPATIBILITY_BLOCKED' && consent) {
+      expect(useAppStore.getState().status).toContain('new session');
+    }
   });
 
   it('saves account note metadata and updates the matching account', async () => {
