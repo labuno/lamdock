@@ -432,6 +432,10 @@ export async function switchAntigravityAccount(
   return invoke<AntigravityAccountSwitchResult>('switch_antigravity_account', { accountId });
 }
 
+export async function deleteAntigravityAccount(accountId: string): Promise<AntigravityAccount> {
+  return invoke<AntigravityAccount>('delete_antigravity_account', { accountId });
+}
+
 export async function checkProfileTokenExpiration(
   profileId: string,
 ): Promise<TokenExpirationStatus> {

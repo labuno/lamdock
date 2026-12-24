@@ -138,6 +138,7 @@ fn main() {
             commands::authorize_antigravity_account,
             commands::cancel_antigravity_authorization,
             commands::switch_antigravity_account,
+            commands::delete_antigravity_account,
             commands::upload_pat_credentials,
             commands::get_pat_metadata,
             commands::check_profile_token_expiration,

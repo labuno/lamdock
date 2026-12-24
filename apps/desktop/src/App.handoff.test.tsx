@@ -91,6 +91,7 @@ vi.mock('./lib/api', () => ({
   authorizeAntigravityAccount: vi.fn(),
   cancelAntigravityAuthorization: vi.fn(),
   switchAntigravityAccount: vi.fn(),
+  deleteAntigravityAccount: vi.fn(),
   getAntigravityAccountOverview: vi.fn(async () => ({ accounts: [], currentEmail: null })),
 }));
 
@@ -891,6 +892,87 @@ describe('App handoff modal', () => {
     fireEvent.click(button);
     expect((await screen.findByRole('alert')).textContent).toContain('Could not close Agents.');
     expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('deletes a saved Antigravity account via the card overflow menu after confirmation', async () => {
+    const a = { id: 'agy-a', email: 'a@example.test' };
+    const b = { id: 'agy-b', email: 'b@example.test' };
+    vi.mocked(api.getAntigravityAccountOverview)
+      .mockResolvedValueOnce({ accounts: [a, b], currentEmail: a.email })
+      .mockResolvedValueOnce({ accounts: [a], currentEmail: a.email });
+    vi.mocked(api.getAntigravityQuota).mockResolvedValue({
+      ok: true,
+      models: [{ label: 'Live quota', remainingFraction: 0.87 }],
+    });
+    vi.mocked(api.deleteAntigravityAccount).mockResolvedValueOnce(b);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Antigravity 2' }));
+    const target = screen.getByRole('article', { name: b.email });
+
+    expect(within(target).queryByRole('button', { name: `Delete ${b.email}` })).toBeNull();
+    fireEvent.click(within(target).getByRole('button', { name: 'More options' }));
+    const deleteItem = within(target).getByRole('button', { name: `Delete ${b.email}` });
+    expect(deleteItem.closest('.cardMenuDropdown')).toBeTruthy();
+
+    fireEvent.click(document.body);
+    expect(within(target).queryByRole('button', { name: `Delete ${b.email}` })).toBeNull();
+
+    fireEvent.click(within(target).getByRole('button', { name: 'More options' }));
+    fireEvent.click(within(target).getByRole('button', { name: `Delete ${b.email}` }));
+    const dialog = (
+      await screen.findByRole('heading', { name: 'Delete Antigravity Account' })
+    ).closest('section')!;
+    expect(dialog.textContent).toContain(b.email);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(api.deleteAntigravityAccount).not.toHaveBeenCalled();
+
+    fireEvent.click(within(target).getByRole('button', { name: 'More options' }));
+    fireEvent.click(within(target).getByRole('button', { name: `Delete ${b.email}` }));
+    const confirmDialog = (
+      await screen.findByRole('heading', { name: 'Delete Antigravity Account' })
+    ).closest('section')!;
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Delete Account' }));
+
+    await waitFor(() => expect(api.deleteAntigravityAccount).toHaveBeenCalledExactlyOnceWith(b.id));
+    await waitFor(() => expect(screen.queryByRole('article', { name: b.email })).toBeNull());
+    expect(screen.getByRole('article', { name: a.email })).toBeTruthy();
+    expect(screen.getByText(`Removed ${b.email} from saved Antigravity accounts.`)).toBeTruthy();
+  });
+
+  it('allows deleting the saved copy of the active Antigravity account via the card overflow menu', async () => {
+    const a = { id: 'agy-a', email: 'a@example.test' };
+    vi.mocked(api.getAntigravityAccountOverview)
+      .mockResolvedValueOnce({ accounts: [a], currentEmail: a.email })
+      .mockResolvedValueOnce({ accounts: [], currentEmail: a.email });
+    vi.mocked(api.getAntigravityQuota).mockResolvedValue({
+      ok: true,
+      models: [{ label: 'Live quota', remainingFraction: 0.91 }],
+    });
+    vi.mocked(api.deleteAntigravityAccount)
+      .mockRejectedValueOnce({ message: 'Keychain locked.' })
+      .mockResolvedValueOnce(a);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Antigravity 1' }));
+    const activeCard = screen.getByRole('article', { name: a.email });
+    expect(within(activeCard).queryByRole('button', { name: `Delete ${a.email}` })).toBeNull();
+    fireEvent.click(within(activeCard).getByRole('button', { name: 'More options' }));
+    fireEvent.click(within(activeCard).getByRole('button', { name: `Delete ${a.email}` }));
+    const firstDialog = (
+      await screen.findByRole('heading', { name: 'Delete Antigravity Account' })
+    ).closest('section')!;
+    fireEvent.click(within(firstDialog).getByRole('button', { name: 'Delete Account' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Keychain locked.');
+    expect(screen.getByRole('article', { name: a.email })).toBeTruthy();
+
+    fireEvent.click(within(firstDialog).getByRole('button', { name: 'Delete Account' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Delete Antigravity Account' })).toBeNull(),
+    );
+    const remainingCard = screen.getByRole('article', { name: a.email });
+    expect(within(remainingCard).queryByRole('button', { name: 'More options' })).toBeNull();
   });
 
   it('authorizes and saves an Antigravity account through the global Add Account modal', async () => {

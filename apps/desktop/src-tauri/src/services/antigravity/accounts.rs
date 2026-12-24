@@ -253,6 +253,37 @@ impl<'a> AntigravityAccounts<'a> {
         })
     }
 
+    pub(super) fn delete(&self, id: &str) -> Result<AntigravityAccount> {
+        let guard = self.lock.acquire_exclusive()?;
+        let mut snapshot = self.store.load_locked(&guard)?;
+        let Some(index) = snapshot
+            .value
+            .accounts
+            .iter()
+            .position(|account| account.id == id)
+        else {
+            return Err(AppError::new(
+                "ANTIGRAVITY_ACCOUNT_NOT_FOUND",
+                "Antigravity account was not saved.",
+            ));
+        };
+        let removed = snapshot.value.accounts.remove(index);
+        self.store
+            .compare_and_swap_locked(&guard, snapshot.revision, &snapshot.value, None)?;
+        if let Err(error) = self.vault.remove(&removed.id) {
+            snapshot.value.accounts.insert(index, removed);
+            let latest = self.store.load_locked(&guard)?;
+            if let Err(recovery) =
+                self.store
+                    .compare_and_swap_locked(&guard, latest.revision, &snapshot.value, None)
+            {
+                return recovery_failed(&error, &recovery);
+            }
+            return Err(error);
+        }
+        Ok(removed)
+    }
+
     fn restart_as(&self, guard: &InstallationLockGuard, target: &NativeSession) -> Result<()> {
         let was_running = self.desktop.close()?;
         let previous = match self.capture_outgoing(guard) {

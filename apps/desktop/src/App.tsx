@@ -36,6 +36,7 @@ import { resolveAccountProvider } from './lib/provider-models';
 import { quotaRefreshProfileIds } from './lib/quota';
 import { routeTitle as routeTitleFromModule } from './routes/types';
 import type {
+  AntigravityAccount,
   AntigravityAccountOverview,
   CreateAccountRequest,
   CodexSession,
@@ -254,6 +255,10 @@ export function App() {
   const accountReadGeneration = useRef(0);
   const antigravitySwitchInFlight = useRef(false);
   const [switchingAntigravity, setSwitchingAntigravity] = useState(false);
+  const [deleteAntigravityTarget, setDeleteAntigravityTarget] =
+    useState<AntigravityAccount | null>(null);
+  const [deletingAntigravityId, setDeletingAntigravityId] = useState<string | null>(null);
+  const [deleteAntigravityError, setDeleteAntigravityError] = useState<string | null>(null);
   const [antigravitySwitchNotice, setAntigravitySwitchNotice] =
     useState<{ kind: 'status' | 'error'; text: string } | null>(null);
 
@@ -288,6 +293,32 @@ export function App() {
       antigravitySwitchInFlight.current = false;
       setSwitchingAntigravity(false);
       resumeAntigravityQuota();
+    }
+  }
+
+  function requestDeleteAntigravity(account: AntigravityAccount) {
+    if (antigravitySwitchInFlight.current || deletingAntigravityId) return;
+    setDeleteAntigravityError(null);
+    setDeleteAntigravityTarget(account);
+  }
+
+  async function confirmDeleteAntigravityAccount() {
+    const account = deleteAntigravityTarget;
+    if (!account || deletingAntigravityId || antigravitySwitchInFlight.current) return;
+    setDeletingAntigravityId(account.id);
+    setDeleteAntigravityError(null);
+    try {
+      const removed = await api.deleteAntigravityAccount(account.id);
+      setDeleteAntigravityTarget(null);
+      setAntigravitySwitchNotice(null);
+      await readAntigravityAccounts();
+      useAppStore
+        .getState()
+        .setStatus(`Removed ${removed.email} from saved Antigravity accounts.`);
+    } catch (error) {
+      setDeleteAntigravityError(formatError(error));
+    } finally {
+      setDeletingAntigravityId(null);
     }
   }
 
@@ -929,8 +960,10 @@ export function App() {
             antigravityAccountOverview={antigravityAccountOverview}
             refreshingAntigravity={refreshingAntigravity}
             switchingAntigravity={switchingAntigravity}
+            deletingAntigravity={Boolean(deletingAntigravityId)}
             antigravitySwitchNotice={antigravitySwitchNotice}
             onSwitchAntigravity={switchAntigravity}
+            onDeleteAntigravity={requestDeleteAntigravity}
             onRefreshAntigravity={() => void Promise.all([loadAntigravity(true), readAntigravityAccounts()])}
             onSaveAccountNote={saveAccountNote}
             onSaveAccountProxy={saveAccountProxy}
@@ -1059,6 +1092,59 @@ export function App() {
                 >
                   <IconTrash size={14} />
                   {deletingAccountId ? 'Deleting...' : 'Delete Account'}
+                </UIButton>
+              </div>
+            </div>
+          </div>
+        </Shell.Modal>
+      ) : null}
+
+      {deleteAntigravityTarget ? (
+        <Shell.Modal
+          title="Delete Antigravity Account"
+          close={() => {
+            if (!deletingAntigravityId) {
+              setDeleteAntigravityTarget(null);
+              setDeleteAntigravityError(null);
+            }
+          }}
+        >
+          <div className="deleteAccountConfirm">
+            <p>
+              Remove <strong>{deleteAntigravityTarget.email}</strong> from LamDock&apos;s saved
+              Antigravity accounts?
+            </p>
+            <p>
+              This removes LamDock&apos;s saved Keychain credentials for this account. Your active
+              Antigravity Agents App session and local workspaces will not be signed out or deleted.
+            </p>
+            {deleteAntigravityError ? (
+              <p className="antigravityFeedback antigravityFeedback--error" role="alert">
+                <IconInfo size={15} />
+                <span>{deleteAntigravityError}</span>
+              </p>
+            ) : null}
+            <div className="modalFoot">
+              <UIButton
+                type="button"
+                variant="ghost"
+                disabled={Boolean(deletingAntigravityId)}
+                onClick={() => {
+                  setDeleteAntigravityTarget(null);
+                  setDeleteAntigravityError(null);
+                }}
+              >
+                Cancel
+              </UIButton>
+              <div className="modalFootPrimary">
+                <UIButton
+                  type="button"
+                  variant="danger"
+                  disabled={Boolean(deletingAntigravityId)}
+                  onClick={() => void confirmDeleteAntigravityAccount()}
+                >
+                  <IconTrash size={14} />
+                  {deletingAntigravityId ? 'Deleting...' : 'Delete Account'}
                 </UIButton>
               </div>
             </div>

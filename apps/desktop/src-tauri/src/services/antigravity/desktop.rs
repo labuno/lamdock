@@ -61,6 +61,10 @@ pub fn switch_antigravity_account(home: &Path, id: &str) -> Result<AntigravitySw
     with_accounts(home, |accounts| accounts.switch(id))
 }
 
+pub fn delete_antigravity_account(home: &Path, id: &str) -> Result<AntigravityAccount> {
+    with_accounts(home, |accounts| accounts.delete(id))
+}
+
 #[cfg(target_os = "macos")]
 fn with_accounts<T>(
     home: &Path,

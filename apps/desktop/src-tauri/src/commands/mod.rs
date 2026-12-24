@@ -995,6 +995,16 @@ pub async fn switch_antigravity_account(
 }
 
 #[tauri::command]
+pub async fn delete_antigravity_account(
+    account_id: String,
+) -> Result<localagentmanager_core::AntigravityAccount, AppError> {
+    run_blocking(move || {
+        localagentmanager_core::delete_antigravity_account(&home_root()?, &account_id)
+    })
+    .await
+}
+
+#[tauri::command]
 pub fn upload_pat_credentials(
     profile_id: String,
     uploaded: UploadedCredentials,

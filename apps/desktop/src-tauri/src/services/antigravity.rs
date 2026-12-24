@@ -15,8 +15,9 @@ mod account_tests;
 
 pub use accounts::{AntigravityAccount, AntigravitySwitchResult, AntigravitySwitchStatus};
 pub use desktop::{
-    authorize_antigravity_account, get_antigravity_account_overview, list_antigravity_accounts,
-    remember_current_antigravity_account, switch_antigravity_account, AntigravityAccountOverview,
+    authorize_antigravity_account, delete_antigravity_account, get_antigravity_account_overview,
+    list_antigravity_accounts, remember_current_antigravity_account, switch_antigravity_account,
+    AntigravityAccountOverview,
 };
 
 static ANTIGRAVITY_REFRESH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();

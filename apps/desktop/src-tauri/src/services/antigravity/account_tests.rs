@@ -8,20 +8,31 @@ const A: &str = "a@example.test";
 const B: &str = "b@example.test";
 
 #[derive(Default)]
-struct Vault(RefCell<HashMap<String, NativeSession>>);
+struct Vault {
+    sessions: RefCell<HashMap<String, NativeSession>>,
+    fail_remove: Cell<bool>,
+}
 
 impl SessionVault for Vault {
     fn load(&self, id: &str) -> Result<Option<NativeSession>> {
-        Ok(self.0.borrow().get(id).cloned())
+        Ok(self.sessions.borrow().get(id).cloned())
     }
 
     fn save(&self, id: &str, session: &NativeSession) -> Result<()> {
-        self.0.borrow_mut().insert(id.into(), session.clone());
+        self.sessions
+            .borrow_mut()
+            .insert(id.into(), session.clone());
         Ok(())
     }
 
     fn remove(&self, id: &str) -> Result<()> {
-        self.0.borrow_mut().remove(id);
+        if self.fail_remove.get() {
+            return Err(AppError::new(
+                "ANTIGRAVITY_KEYCHAIN_FAILED",
+                "Could not delete saved session.",
+            ));
+        }
+        self.sessions.borrow_mut().remove(id);
         Ok(())
     }
 }
@@ -286,4 +297,66 @@ fn decodes_the_native_go_keyring_encoding_without_returning_secrets() {
     )
     .unwrap();
     assert_eq!(state.email(), A);
+}
+
+#[test]
+fn deletes_saved_account_from_store_and_vault_without_touching_desktop() {
+    let dir = tempdir().unwrap();
+    let desktop = Desktop::new();
+    let vault = Vault::default();
+    let accounts = AntigravityAccounts::new(dir.path(), &desktop, &vault);
+    let a = accounts.remember_current().unwrap();
+    desktop.state.replace(session(B, "b1"));
+    let b = accounts.remember_current().unwrap();
+    desktop.state.replace(session(A, "a1"));
+    desktop.calls.borrow_mut().clear();
+
+    let removed = accounts.delete(&b.id).unwrap();
+    assert_eq!(removed, b);
+    assert_eq!(accounts.list().unwrap(), vec![a.clone()]);
+    assert!(vault.load(&b.id).unwrap().is_none());
+    assert!(vault.load(&a.id).unwrap().is_some());
+    assert!(desktop.calls.borrow().is_empty());
+    assert_eq!(desktop.state.borrow().email(), A);
+
+    let reopened = AntigravityAccounts::new(dir.path(), &desktop, &vault);
+    assert_eq!(reopened.list().unwrap(), vec![a]);
+}
+
+#[test]
+fn deleting_missing_account_returns_not_found_without_side_effects() {
+    let dir = tempdir().unwrap();
+    let desktop = Desktop::new();
+    let vault = Vault::default();
+    let accounts = AntigravityAccounts::new(dir.path(), &desktop, &vault);
+
+    let err = accounts.delete("unknown").unwrap_err();
+    assert_eq!(err.code, "ANTIGRAVITY_ACCOUNT_NOT_FOUND");
+    assert!(desktop.calls.borrow().is_empty());
+}
+
+#[test]
+fn delete_rolls_back_store_on_vault_failure_and_respects_lock() {
+    let dir = tempdir().unwrap();
+    let desktop = Desktop::new();
+    let vault = Vault::default();
+    let accounts = AntigravityAccounts::new(dir.path(), &desktop, &vault);
+    let a = accounts.remember_current().unwrap();
+
+    let lock = crate::InstallationLock::new(
+        dir.path().join(".lam/config/antigravity-accounts.lock"),
+        std::time::Duration::ZERO,
+    );
+    let held = lock.acquire_exclusive().unwrap();
+    assert_eq!(
+        accounts.delete(&a.id).unwrap_err().code,
+        "STORE_LOCK_TIMEOUT"
+    );
+    drop(held);
+
+    vault.fail_remove.set(true);
+    let err = accounts.delete(&a.id).unwrap_err();
+    assert_eq!(err.code, "ANTIGRAVITY_KEYCHAIN_FAILED");
+    assert_eq!(accounts.list().unwrap(), vec![a.clone()]);
+    assert!(vault.load(&a.id).unwrap().is_some());
 }

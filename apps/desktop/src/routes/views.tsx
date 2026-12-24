@@ -100,21 +100,44 @@ export function AntigravityModels({
   refreshing,
   onRefresh,
   accountEmail,
+  savedAccount,
+  deleteBusy,
+  menuOpen = false,
+  onToggleMenu,
+  onDelete,
 }: {
   quota: AntigravityQuotaResponse | null;
   refreshing: boolean;
   onRefresh: () => void;
   accountEmail?: string | null;
+  savedAccount?: AntigravityAccount;
+  deleteBusy?: boolean;
+  menuOpen?: boolean;
+  onToggleMenu?: () => void;
+  onDelete?: (account: AntigravityAccount) => void;
 }) {
+  const accountMenu =
+    savedAccount && onDelete && onToggleMenu ? (
+      <AntigravityAccountMenu
+        account={savedAccount}
+        open={menuOpen}
+        busy={deleteBusy}
+        onToggle={onToggleMenu}
+        onDelete={onDelete}
+      />
+    ) : null;
+
   if (!quota || (accountEmail && quota.cachedAt !== undefined)) {
     return antigravityQuotaStatus(
       accountEmail,
       <div className="emptyBox">Loading Antigravity status...</div>,
+      accountMenu,
     );
   }
 
   if (!quota.ok) {
-    return antigravityQuotaStatus(accountEmail,
+    return antigravityQuotaStatus(
+      accountEmail,
       <div className="panel pagePanel" style={{ padding: '40px 24px', textAlign: 'center' }}>
         <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔌</div>
         <h3 style={{ fontSize: '18px', margin: '0 0 8px 0', fontWeight: 600 }}>
@@ -132,7 +155,8 @@ export function AntigravityModels({
         >
           Retry Connection
         </UIButton>
-      </div>
+      </div>,
+      accountMenu,
     );
   }
 
@@ -142,6 +166,7 @@ export function AntigravityModels({
     return antigravityQuotaStatus(
       accountEmail,
       <div className="emptyBox">No Antigravity models found.</div>,
+      accountMenu,
     );
   }
 
@@ -175,6 +200,7 @@ export function AntigravityModels({
           >
             ↻
           </UIButton>
+          {accountMenu}
         </div>
       </div>
 
@@ -300,11 +326,20 @@ export function AntigravityModels({
   );
 }
 
-function antigravityQuotaStatus(email: string | null | undefined, status: ReactNode) {
+function antigravityQuotaStatus(
+  email: string | null | undefined,
+  status: ReactNode,
+  accountMenu?: ReactNode,
+) {
   if (!email) return status;
   return (
     <article className="card accountCard antigravityAccountCard accountCard--active" aria-label={email}>
-      <h3>{email}</h3>
+      <div className="cardHead">
+        <div className="cardTitleRow">
+          <h3>{email}</h3>
+        </div>
+        {accountMenu ? <div className="cardHeadActions">{accountMenu}</div> : null}
+      </div>
       <div className="cardTagsRow">
         <span className="accountActiveBadge">Active</span>
       </div>
@@ -339,8 +374,10 @@ export function Overview({
   antigravityAccountOverview,
   refreshingAntigravity,
   switchingAntigravity,
+  deletingAntigravity,
   antigravitySwitchNotice,
   onSwitchAntigravity,
+  onDeleteAntigravity,
   onRefreshAntigravity,
   onSaveAccountNote,
   onSaveAccountProxy,
@@ -373,8 +410,10 @@ export function Overview({
   antigravityAccountOverview?: AntigravityAccountOverview | null;
   refreshingAntigravity: boolean;
   switchingAntigravity?: boolean;
+  deletingAntigravity?: boolean;
   antigravitySwitchNotice?: { kind: 'status' | 'error'; text: string } | null;
   onSwitchAntigravity?: (accountId: string) => void;
+  onDeleteAntigravity?: (account: AntigravityAccount) => void;
   onRefreshAntigravity: () => void;
   onSaveAccountNote: (req: AccountNoteUpdate) => Promise<void> | void;
   onSaveAccountProxy?: (req: UpdateAccountProxyRequest) => Promise<void>;
@@ -383,6 +422,19 @@ export function Overview({
   setCompactButtons?: (compact: boolean) => void;
 }) {
   const [activeTab, setActiveTab] = useState<'codex' | 'antigravity'>('codex');
+  const [activeAntigravityMenuId, setActiveAntigravityMenuId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeAntigravityMenuId === null) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest('.cardMenuDropdown') && !target.closest('.cardMenuBtn')) {
+        setActiveAntigravityMenuId(null);
+      }
+    };
+    window.addEventListener('click', handleOutsideClick);
+    return () => window.removeEventListener('click', handleOutsideClick);
+  }, [activeAntigravityMenuId]);
 
   const isAntigravity = activeTab === 'antigravity';
   const antigravityPools = summarizeAntigravityPools(antigravityQuota);
@@ -564,12 +616,31 @@ export function Overview({
                   quota={antigravityQuota}
                   refreshing={refreshingAntigravity}
                   onRefresh={onRefreshAntigravity}
+                  savedAccount={localSavedAccount}
+                  deleteBusy={switchingAntigravity || deletingAntigravity}
+                  menuOpen={Boolean(
+                    localSavedAccount && activeAntigravityMenuId === localSavedAccount.id,
+                  )}
+                  onToggleMenu={
+                    localSavedAccount
+                      ? () =>
+                          setActiveAntigravityMenuId((current) =>
+                            current === localSavedAccount.id ? null : localSavedAccount.id,
+                          )
+                      : undefined
+                  }
+                  onDelete={onDeleteAntigravity}
                 />
               )}
               <AntigravitySavedAccounts
                 accounts={savedAccounts.filter((account) => account.id !== localSavedAccount?.id)}
-                busy={switchingAntigravity}
+                busy={switchingAntigravity || deletingAntigravity}
+                activeMenuId={activeAntigravityMenuId}
+                onToggleMenu={(accountId) =>
+                  setActiveAntigravityMenuId((current) => (current === accountId ? null : accountId))
+                }
                 onSwitch={onSwitchAntigravity}
+                onDelete={onDeleteAntigravity}
               />
             </section>
           )}
@@ -592,14 +663,71 @@ export function Overview({
   );
 }
 
+function AntigravityAccountMenu({
+  account,
+  open,
+  busy,
+  onToggle,
+  onDelete,
+}: {
+  account: AntigravityAccount;
+  open: boolean;
+  busy?: boolean;
+  onToggle: () => void;
+  onDelete: (account: AntigravityAccount) => void;
+}) {
+  return (
+    <div className="cardMenuContainer">
+      <UIButton
+        variant="icon"
+        size="sm"
+        className="iconCircleBtn cardMenuBtn"
+        title="More options"
+        aria-label="More options"
+        aria-expanded={open}
+        disabled={busy}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggle();
+        }}
+      >
+        <IconDots size={14} />
+      </UIButton>
+      {open ? (
+        <div className="cardMenuDropdown" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="cardMenuDropdownItem cardMenuDropdownItem--danger"
+            disabled={busy}
+            aria-label={`Delete ${account.email}`}
+            onClick={() => {
+              onToggle();
+              onDelete(account);
+            }}
+          >
+            <IconTrash size={13} />
+            <span>Delete</span>
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function AntigravitySavedAccounts({
   accounts,
   busy,
+  activeMenuId,
+  onToggleMenu,
   onSwitch,
+  onDelete,
 }: {
   accounts: AntigravityAccount[];
   busy?: boolean;
+  activeMenuId?: string | null;
+  onToggleMenu?: (accountId: string) => void;
   onSwitch?: (accountId: string) => void;
+  onDelete?: (account: AntigravityAccount) => void;
 }) {
   return accounts.map((account) => (
     <article
@@ -611,6 +739,17 @@ function AntigravitySavedAccounts({
         <div className="cardTitleRow">
           <h3>{account.email}</h3>
         </div>
+        {onDelete && onToggleMenu ? (
+          <div className="cardHeadActions">
+            <AntigravityAccountMenu
+              account={account}
+              open={activeMenuId === account.id}
+              busy={busy}
+              onToggle={() => onToggleMenu(account.id)}
+              onDelete={onDelete}
+            />
+          </div>
+        ) : null}
       </div>
       <p className="cardMeta">Switch to this account to view its quota.</p>
       <div className="accountActions">

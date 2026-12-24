@@ -11,6 +11,7 @@ import {
   cancelAntigravityAuthorization,
   getAntigravityAccountOverview,
   switchAntigravityAccount,
+  deleteAntigravityAccount,
   setAntigravityPort,
   listSessionsPage,
   querySessionsPage,
@@ -54,6 +55,13 @@ describe('PAT API functions', () => {
     mockInvoke.mockResolvedValue(result);
     expect(await switchAntigravityAccount('agy-a')).toEqual(result);
     expect(mockInvoke).toHaveBeenCalledWith('switch_antigravity_account', { accountId: 'agy-a' });
+  });
+
+  it('deletes a saved Antigravity account by account identifier', async () => {
+    const removed = { id: 'agy-a', email: 'a@example.test' };
+    mockInvoke.mockResolvedValueOnce(removed);
+    expect(await deleteAntigravityAccount('agy-a')).toEqual(removed);
+    expect(mockInvoke).toHaveBeenCalledWith('delete_antigravity_account', { accountId: 'agy-a' });
   });
 
   it('reads Antigravity account metadata without a quota request', async () => {
